@@ -162,7 +162,20 @@ describe('StravaPlanner', () => {
             expect(dayCell('2026-11-23', 'diff')).toHaveTextContent('-8');
             expect(dayCell('2026-11-30', 'average')).toHaveTextContent('5.2');
             expect(dayCell('2026-11-30', 'diff')).toHaveTextContent('+1.2');
+        });
 
+        it('shows the planned average of the current week, though it has stats', async () => {
+            // The current week, in progress: 1 mile run so far.
+            const weeks = [WEEKS[0], week('2026-11-23', { Wed: { Run: 4 } }, null, { totalMiles: 1, fiveWeekAverage: 3 }), WEEKS[2]];
+            const range = Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i)).map((start) => week(start));
+            fetchMock = vi.fn((url) => json(url.includes('?from=') ? { weeks: range } : { currentWeek: '2026-11-23', editable: true, weeks }));
+            vi.stubGlobal('fetch', fetchMock);
+            await renderPlanner();
+
+            // (0 + 0 + 0 + 14 + 4) / 5, not the actual 3.
+            await waitFor(() => expect(dayCell('2026-11-23', 'average')).toHaveTextContent('3.6'));
+            expect(dayCell('2026-11-23', 'average')).toHaveClass('has-text-grey');
+            expect(dayCell('2026-11-23', 'diff')).toHaveTextContent('-8.4'); // 3.6 - 12
         });
 
         it('shows the weeks of the table when the others cannot be loaded', async () => {

@@ -454,7 +454,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             width: 85,
             valueGetter: ({ data }) => data.fiveWeekAverage,
             valueFormatter: ({ value }) => (value === null ? '' : `${value}`),
-            // The weeks without stats yet: the planned average.
+            // The planned average: from the current week on, or without stats.
             cellClassRules: { 'has-text-grey': ({ data }) => data.averagePlanned },
             tooltipValueGetter: ({ data }) => (data.averagePlanned ? 'Planned 5-week average' : undefined),
         },
@@ -487,12 +487,14 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         return weekAverages([...byStart.values()], currentWeek);
     }, [loadedChartWeeks, weeks, currentWeek]);
 
-    // Newest first, like the stats table. Each week with its 5-week average (the actual one, else the
-    // planned one) and its change from the week before.
+    // Newest first, like the stats table. Each week with its 5-week average and its change from the week
+    // before: the actual average of the weeks done, the planned one from the current week (in progress)
+    // on; each falls back to the other.
     const rows = useMemo(() => {
         const shownAverage = (weekStart) => {
             const { actualAverage = null, plannedAverage = null } = averages.get(weekStart) ?? {};
-            return { average: actualAverage ?? plannedAverage, planned: actualAverage === null && plannedAverage !== null };
+            const planned = plannedAverage !== null && (weekStart >= currentWeek || actualAverage === null);
+            return { average: planned ? plannedAverage : actualAverage, planned };
         };
         return weeks.toReversed().map((week) => {
             const { average, planned } = shownAverage(week.weekStart);
@@ -504,7 +506,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                 fiveWeekChange: average === null || previous === null ? null : round1(average - previous),
             };
         });
-    }, [weeks, averages]);
+    }, [weeks, averages, currentWeek]);
     const selection = rows.filter((week) => selectedWeeks.includes(week.weekStart));
 
     // Ctrl/⌘+click adds a day to / removes it from the selected days; Shift+click selects up to it.

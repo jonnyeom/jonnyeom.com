@@ -77,6 +77,20 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
             ->execute();
     }
 
+    /** @return StravaWeeklyStat[] oldest first */
+    public function findAllForAthlete(int $athleteId): array
+    {
+        /** @var StravaWeeklyStat[] $results */
+        $results = $this->createQueryBuilder('s')
+            ->andWhere('s.athleteId = :athleteId')
+            ->setParameter('athleteId', $athleteId)
+            ->orderBy('s.weekStart', 'ASC')
+            ->getQuery()
+            ->getResult();
+
+        return $results;
+    }
+
     /** @return StravaWeeklyStat[] newest first */
     public function findLatestForAthlete(int $athleteId, int $limit): array
     {
