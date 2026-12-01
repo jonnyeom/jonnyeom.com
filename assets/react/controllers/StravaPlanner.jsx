@@ -471,7 +471,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             },
         },
         // Edited from the week bar (select the week, Notes).
-        { headerName: 'Notes', field: 'notes', minWidth: 90, flex: 1, tooltipField: 'notes' }]),
+        { headerName: 'Notes', field: 'notes', minWidth: 180, flex: 2, tooltipField: 'notes' }]),
     ], [editable, compact]);
 
     const rowClassRules = useMemo(() => ({ 'strava-plan-current-week': ({ data }) => data.weekStart === currentWeek }), [currentWeek]);
@@ -660,137 +660,144 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         };
     }, [dragging]);
 
-    const chart = <PlanChart weeks={shownChartWeeks} currentWeek={currentWeek} />;
+    // The full width of the page; the table below is narrower (a desktop's width).
+    const chart = (
+        <div className="container is-fluid px-0">
+            <PlanChart weeks={shownChartWeeks} currentWeek={currentWeek} />
+        </div>
+    );
 
     // Until the weeks are loaded: the chart (the same element as below, so it stays), no spinner.
     if (weeks.length === 0) {
         return (
-            <div>
+            <>
                 {chart}
-                {error && <div className="notification is-danger">{error}</div>}
-            </div>
+                {error && <div className="container is-max-desktop"><div className="notification is-danger">{error}</div></div>}
+            </>
         );
     }
 
     const highlightedCells = fill ? cellsBetween(rows, fill.from, fill.to) : selectedCells;
 
     return (
-        <div>
+        <>
             {chart}
-            {error && <div className="notification is-danger is-light py-2">{error}</div>}
-            <div className="is-flex is-align-items-center is-justify-content-space-between mb-3">
-                <span className="is-size-7 has-text-grey">
-                    {notice ?? (editable
-                        ? (compact
-                            ? 'Tap a day to plan it, or a week to copy and paste it.'
-                            : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')
-                        : 'Relative miles: bike ÷3.5, swim ×4, tennis ×2.')}
-                </span>
-                {!editable && <a href={connectUrl} className="button is-small mb-0 ml-2">Connect to edit</a>}
-            </div>
-            <div className="has-text-centered pb-3">
-                <button type="button" className="button is-small" onClick={() => loadMore('later')} disabled={loading}>
-                    Later weeks
-                </button>
-            </div>
-            {selection.length > 0 && (
-                <>
-                    <WeekActionBar
-                        key={selectedWeeks.join(',')}
-                        selection={selection}
-                        copied={copied?.week}
-                        compact={compact}
-                        onCopy={copyWeek}
-                        onPaste={(targets) => pasteWeeks(copied.week, targets)}
-                        onClear={clearWeeks}
-                        onSaveNotes={(week, notes) => updateWeek(week.weekStart, () => ({ notes }))}
-                        onClose={() => setSelectedWeeks([])}
-                    />
-                    {/* Highlights the selected rows without redrawing the grid (which would close an open editor). */}
-                    <style>
-                        {`${selection.map((week) => `.strava-plan-grid .ag-row[row-id="${week.weekStart}"]`).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
-                    </style>
-                </>
-            )}
-            {highlightedCells.length > 0 && (
-                <style>
-                    {`${highlightedCells.map(cellSelector).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
-                </style>
-            )}
-            {copied?.cell && (
-                <style>
-                    {`${cellSelector(copied.cell)} { outline: 2px dashed #3987e5; outline-offset: -2px; }`}
-                </style>
-            )}
-            <div
-                className="strava-plan-grid"
-                onPointerDown={onFillStart}
-                onPointerMove={onFillMove}
-                onPointerUp={onFillEnd}
-                onPointerCancel={() => setFill(null)}
-            >
-                <AgGridReact
-                    ref={gridRef}
-                    theme={theme}
-                    rowData={rows}
-                    columnDefs={columnDefs}
-                    defaultColDef={DEFAULT_COL_DEF}
-                    getRowId={getRowId}
-                    rowHeight={compact ? 44 : undefined}
-                    rowClassRules={rowClassRules}
-                    domLayout="autoHeight"
-                    singleClickEdit
-                    readOnlyEdit
-                    stopEditingWhenCellsLoseFocus
-                    popupParent={document.body}
-                    tooltipShowDelay={300}
-                    onCellEditRequest={onCellEditRequest}
-                    onCellClicked={onCellClicked}
-                    onCellKeyDown={onCellKeyDown}
-                />
-            </div>
-            <div className="has-text-centered py-4">
-                <button type="button" className="button" onClick={() => loadMore('earlier')} disabled={loading}>
-                    Load more
-                </button>
-            </div>
-            <div className="buttons is-centered are-small">
-                <a
-                    className="button is-small mb-0"
-                    href={`${apiUrl}.csv?from=${weeks[0].weekStart}&weeks=${weeks.length}`}
-                    title="Download the weeks shown as a CSV, to open in Google Sheets, Excel or Numbers"
-                    download
-                >
-                    <span className="icon"><i className="fas fa-file-arrow-down" /></span>
-                    <span>Export</span>
-                </a>
-                {editable && (
+            <div className="container is-max-desktop content pb-2">
+                {error && <div className="notification is-danger is-light py-2">{error}</div>}
+                <div className="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                    <span className="is-size-7 has-text-grey">
+                        {notice ?? (editable
+                            ? (compact
+                                ? 'Tap a day to plan it, or a week to copy and paste it.'
+                                : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')
+                            : 'Relative miles: bike ÷3.5, swim ×4, tennis ×2.')}
+                    </span>
+                    {!editable && <a href={connectUrl} className="button is-small mb-0 ml-2">Connect to edit</a>}
+                </div>
+                <div className="has-text-centered pb-3">
+                    <button type="button" className="button is-small" onClick={() => loadMore('later')} disabled={loading}>
+                        Later weeks
+                    </button>
+                </div>
+                {selection.length > 0 && (
                     <>
-                        <button
-                            type="button"
-                            className="button is-small mb-0"
-                            title="Upload a CSV (e.g. the export, edited in a spreadsheet)"
-                            onClick={() => importInput.current.click()}
-                            disabled={loading}
-                        >
-                            <span className="icon"><i className="fas fa-file-arrow-up" /></span>
-                            <span>Import</span>
-                        </button>
-                        <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
-                        <a
-                            className="button is-small mb-0"
-                            href={`${apiUrl}/example.csv`}
-                            title="Download a two-week example CSV to fill in and import"
-                            download
-                        >
-                            <span className="icon"><i className="fas fa-file-csv" /></span>
-                            <span>Example import</span>
-                        </a>
+                        <WeekActionBar
+                            key={selectedWeeks.join(',')}
+                            selection={selection}
+                            copied={copied?.week}
+                            compact={compact}
+                            onCopy={copyWeek}
+                            onPaste={(targets) => pasteWeeks(copied.week, targets)}
+                            onClear={clearWeeks}
+                            onSaveNotes={(week, notes) => updateWeek(week.weekStart, () => ({ notes }))}
+                            onClose={() => setSelectedWeeks([])}
+                        />
+                        {/* Highlights the selected rows without redrawing the grid (which would close an open editor). */}
+                        <style>
+                            {`${selection.map((week) => `.strava-plan-grid .ag-row[row-id="${week.weekStart}"]`).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
+                        </style>
                     </>
                 )}
+                {highlightedCells.length > 0 && (
+                    <style>
+                        {`${highlightedCells.map(cellSelector).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
+                    </style>
+                )}
+                {copied?.cell && (
+                    <style>
+                        {`${cellSelector(copied.cell)} { outline: 2px dashed #3987e5; outline-offset: -2px; }`}
+                    </style>
+                )}
+                <div
+                    className="strava-plan-grid"
+                    onPointerDown={onFillStart}
+                    onPointerMove={onFillMove}
+                    onPointerUp={onFillEnd}
+                    onPointerCancel={() => setFill(null)}
+                >
+                    <AgGridReact
+                        ref={gridRef}
+                        theme={theme}
+                        rowData={rows}
+                        columnDefs={columnDefs}
+                        defaultColDef={DEFAULT_COL_DEF}
+                        getRowId={getRowId}
+                        rowHeight={compact ? 44 : undefined}
+                        rowClassRules={rowClassRules}
+                        domLayout="autoHeight"
+                        singleClickEdit
+                        readOnlyEdit
+                        stopEditingWhenCellsLoseFocus
+                        popupParent={document.body}
+                        tooltipShowDelay={300}
+                        onCellEditRequest={onCellEditRequest}
+                        onCellClicked={onCellClicked}
+                        onCellKeyDown={onCellKeyDown}
+                    />
+                </div>
+                <div className="has-text-centered py-4">
+                    <button type="button" className="button" onClick={() => loadMore('earlier')} disabled={loading}>
+                        Load more
+                    </button>
+                </div>
+                <div className="buttons is-centered are-small">
+                    <a
+                        className="button is-small mb-0"
+                        href={`${apiUrl}.csv?from=${weeks[0].weekStart}&weeks=${weeks.length}`}
+                        title="Download the weeks shown as a CSV, to open in Google Sheets, Excel or Numbers"
+                        download
+                    >
+                        <span className="icon"><i className="fas fa-file-arrow-down" /></span>
+                        <span>Export</span>
+                    </a>
+                    {editable && (
+                        <>
+                            <button
+                                type="button"
+                                className="button is-small mb-0"
+                                title="Upload a CSV (e.g. the export, edited in a spreadsheet)"
+                                onClick={() => importInput.current.click()}
+                                disabled={loading}
+                            >
+                                <span className="icon"><i className="fas fa-file-arrow-up" /></span>
+                                <span>Import</span>
+                            </button>
+                            <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
+                            <a
+                                className="button is-small mb-0"
+                                href={`${apiUrl}/example.csv`}
+                                title="Download a two-week example CSV to fill in and import"
+                                download
+                            >
+                                <span className="icon"><i className="fas fa-file-csv" /></span>
+                                <span>Example import</span>
+                            </a>
+                        </>
+                    )}
+                </div>
+                {/* Room for the floating week bar, so it doesn't cover the last rows. */}
+                {selection.length > 0 && <div style={{ height: '6rem' }} />}
             </div>
-            {/* Room for the floating week bar, so it doesn't cover the last rows. */}
-            {selection.length > 0 && <div style={{ height: '6rem' }} />}
-        </div>
+        </>
     );
 }

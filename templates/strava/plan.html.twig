@@ -2,11 +2,10 @@
 
 {% block body %}
     <section class="section pt-0 strava-plan-section">
-        <div class="container is-max-desktop">
-            <div class="content pb-2">
-                <div {{ react_component('StravaPlanner', {apiUrl: path('strava_plan_api_list'), connectUrl: path('strava_connect_entry'), currentWeek: currentWeek}) }}></div>
-            </div>
+        {# The chart is full width, the table in a container of a desktop's width (both in StravaPlanner). #}
+        <div {{ react_component('StravaPlanner', {apiUrl: path('strava_plan_api_list'), connectUrl: path('strava_connect_entry'), currentWeek: currentWeek}) }}></div>
 
+        <div class="container is-max-desktop">
             <div class=" is-flex is-align-items-center is-justify-content-center">
                 <img src="{{ asset('images/strava/api/powered by Strava/pwrdBy_strava_light/api_logo_pwrdBy_strava_horiz_light.svg') }}" alt="Powered by Strava" width="150"/>
                 <span> | </span>

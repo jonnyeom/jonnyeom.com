@@ -17,16 +17,18 @@ Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, Li
 
 // Validated for contrast and colorblind separation on both the light and dark page backgrounds.
 const COLOR_ACTUAL = '#3987e5';
-const COLOR_AVERAGE = '#d95926';
 const COLOR_PLAN = '#199e70';
+// The 5-week averages: darker shades of their columns' colors.
+const COLOR_ACTUAL_AVERAGE = '#1c4f9c';
+const COLOR_PLAN_AVERAGE = '#0b6146';
 const COLOR_MUTED = '#898781';
 const COLOR_GRID = 'rgba(137, 135, 129, 0.25)';
 
 const LEGEND = [
     { label: 'Planned', color: COLOR_PLAN },
     { label: 'Actual', color: COLOR_ACTUAL },
-    { label: 'Planned 5 wk avg', color: COLOR_PLAN, line: 'dashed' },
-    { label: 'Actual 5 wk avg', color: COLOR_AVERAGE, line: 'solid' },
+    { label: 'Planned 5 wk avg', color: COLOR_PLAN_AVERAGE, line: 'dashed' },
+    { label: 'Actual 5 wk avg', color: COLOR_ACTUAL_AVERAGE, line: 'solid' },
 ];
 
 const BAR = {
@@ -94,12 +96,12 @@ export default function PlanChart({ weeks, currentWeek }) {
                     type: 'line',
                     label: 'Planned 5 wk avg',
                     data: weeks.map((week) => week.plannedAverage ?? null),
-                    borderColor: COLOR_PLAN,
-                    backgroundColor: COLOR_PLAN,
+                    borderColor: COLOR_PLAN_AVERAGE,
+                    backgroundColor: COLOR_PLAN_AVERAGE,
                     borderWidth: 2,
                     borderDash: [5, 4],
-                    pointRadius: 3,
-                    pointHoverRadius: 4,
+                    pointRadius: 1.5,
+                    pointHoverRadius: 3,
                     tension: 0,
                     order: 0,
                 },
@@ -107,11 +109,11 @@ export default function PlanChart({ weeks, currentWeek }) {
                     type: 'line',
                     label: 'Actual 5 wk avg',
                     data: weeks.map((week) => week.actual?.fiveWeekAverage ?? null),
-                    borderColor: COLOR_AVERAGE,
-                    backgroundColor: COLOR_AVERAGE,
+                    borderColor: COLOR_ACTUAL_AVERAGE,
+                    backgroundColor: COLOR_ACTUAL_AVERAGE,
                     borderWidth: 2,
-                    pointRadius: 4,
-                    pointHoverRadius: 5,
+                    pointRadius: 1.5,
+                    pointHoverRadius: 3,
                     tension: 0,
                     order: 1,
                 },
