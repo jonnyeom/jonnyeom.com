@@ -13,7 +13,7 @@ final class SportTypeTest extends TestCase
     public function testRelativeDistanceWeightsEachSport(): void
     {
         self::assertSame(3000.0, SportType::Run->relativeDistance(3000.0));
-        self::assertSame(1000.0, SportType::Bike->relativeDistance(3000.0));
+        self::assertSame(1000.0, SportType::Bike->relativeDistance(3500.0));
         self::assertSame(12000.0, SportType::Swim->relativeDistance(3000.0));
         self::assertSame(6000.0, SportType::Tennis->relativeDistance(3000.0));
     }

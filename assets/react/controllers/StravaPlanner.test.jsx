@@ -11,7 +11,7 @@ vi.mock('../components/PlanChart.jsx', () => ({ default: vi.fn(() => null) }));
 const week = (weekStart, days = [], notes = null, actual = null) => ({ weekStart, days, notes, actual });
 
 const WEEKS = [
-    week('2026-11-16', { Mon: { Run: 5 }, Sat: { Bike: 30 } }, null, { totalMiles: 14, fiveWeekAverage: 12 }),
+    week('2026-11-16', { Mon: { Run: 5 }, Sat: { Bike: 35 } }, null, { totalMiles: 14, fiveWeekAverage: 12 }),
     week('2026-11-23', { Wed: { Run: 4 } }),
     week('2026-11-30'),
 ];
@@ -114,7 +114,7 @@ describe('StravaPlanner', () => {
 
         const rows = [...document.querySelectorAll('.ag-pinned-left-cols-container .ag-row')];
         expect(rows.map((row) => row.getAttribute('row-id'))).toEqual(['2026-11-30', '2026-11-23', '2026-11-16']);
-        // 30 miles of biking count as 10 relative miles.
+        // 35 miles of biking count as 10 relative miles.
         expect(dayCell('2026-11-16', 'Sat')).toHaveTextContent('10');
         expect(fetchMock).toHaveBeenCalledWith('/api/strava/plans', expect.anything());
     });
@@ -123,9 +123,9 @@ describe('StravaPlanner', () => {
         // Before the table's weeks; 2026-07-20 is the first week of the chart (18 weeks before the
         // current one), the 4 weeks before it only count for the planned average.
         const LOADED = [
-            week('2026-06-22', { Mon: { Run: 10 } }),
+            week('2026-06-22', { Mon: { Run: 99 } }, null, { totalMiles: 10, fiveWeekAverage: 8 }),
             week('2026-07-20', { Mon: { Run: 5 } }),
-            week('2026-11-09', { Mon: { Run: 2 } }),
+            week('2026-11-09', { Mon: { Run: 2 } }, null, { totalMiles: 2, fiveWeekAverage: 9 }),
             week('2026-11-16', { Mon: { Run: 1 } }),
         ];
 
@@ -143,14 +143,26 @@ describe('StravaPlanner', () => {
             expect(fetchMock).toHaveBeenCalledWith('/api/strava/plans?from=2026-06-22&weeks=49', expect.anything());
             // The table's 2026-11-16, not the one loaded for the chart.
             expect(byStart()['2026-11-16'].days).toEqual(WEEKS[0].days);
-            // Planned 5-week averages: (10 + 0 + 0 + 0 + 5) / 5; (0 + 0 + 0 + 2 + 15) / 5; none without plan.
+            // Planned 5-week averages, of the week's plan and the actual miles of the weeks done before it:
+            // (10 + 0 + 0 + 0 + 5) / 5; (0 + 0 + 0 + 2 + 15) / 5; none without plan.
             expect(byStart()['2026-07-20'].plannedAverage).toBe(3);
             expect(byStart()['2026-11-16'].plannedAverage).toBe(3.4);
             expect(byStart()['2026-11-30'].plannedAverage).toBeNull();
 
-            // (2 + 15 + 4 + 6) / 5.
+            // The current week (in progress) counts its plan: (0 + 2 + 14 + 4 + 6) / 5.
             await planDay('2026-11-30', 'Mon', '6');
-            await waitFor(() => expect(byStart()['2026-11-30'].plannedAverage).toBe(5.4));
+            await waitFor(() => expect(byStart()['2026-11-30'].plannedAverage).toBe(5.2));
+
+            // The table: the actual average, else the planned one (grey); ± is its change from the week before.
+            expect(dayCell('2026-11-16', 'average')).toHaveTextContent('12');
+            expect(dayCell('2026-11-16', 'diff')).toHaveTextContent('+3'); // 12 - 9
+            expect(dayCell('2026-11-16', 'average')).not.toHaveClass('has-text-grey');
+            expect(dayCell('2026-11-23', 'average')).toHaveTextContent('4'); // (0 + 0 + 2 + 14 + 4) / 5
+            expect(dayCell('2026-11-23', 'average')).toHaveClass('has-text-grey');
+            expect(dayCell('2026-11-23', 'diff')).toHaveTextContent('-8');
+            expect(dayCell('2026-11-30', 'average')).toHaveTextContent('5.2');
+            expect(dayCell('2026-11-30', 'diff')).toHaveTextContent('+1.2');
+
         });
 
         it('shows the weeks of the table when the others cannot be loaded', async () => {
@@ -408,8 +420,8 @@ describe('StravaPlanner', () => {
         await waitFor(() => expect(puts()).toHaveLength(2));
         // The other days of the weeks stay; nothing planned was replaced.
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 30 } }, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null }],
         ]));
         expect(window.confirm).not.toHaveBeenCalled();
         expect(await screen.findByText('Copied Sat 11.16 to Sat 11.30, Sat 11.23.')).toBeInTheDocument();
@@ -434,7 +446,7 @@ describe('StravaPlanner', () => {
         await waitFor(() => expect(puts()).toHaveLength(3));
         expect(puts().slice(1)).toEqual(expect.arrayContaining([
             ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 3 } }, notes: null }],
-            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 3 }, Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 3 }, Sat: { Bike: 35 } }, notes: null }],
         ]));
     });
 
@@ -455,7 +467,7 @@ describe('StravaPlanner', () => {
 
         // Both days of the week in one save.
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 30 }, Sun: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 }, Sun: { Bike: 35 } }, notes: null }],
         ]));
         expect(window.confirm).not.toHaveBeenCalled();
         expect(screen.queryByLabelText('Run')).not.toBeInTheDocument();
@@ -474,8 +486,8 @@ describe('StravaPlanner', () => {
         // The copied day is in the range, but doesn't change.
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 30 } }, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null }],
         ]));
     });
 
@@ -489,7 +501,7 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(window.confirm).toHaveBeenCalledWith('Replace Wed 11.23 with Sat 11.16?'));
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Bike: 35 } }, notes: null }],
         ]));
     });
 
@@ -686,7 +698,7 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 8 }, Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 8 }, Sat: { Bike: 35 } }, notes: null }],
             ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 8 } }, notes: null }],
         ]));
         await waitFor(() => expect(screen.queryByLabelText('Run')).not.toBeInTheDocument());

@@ -29,6 +29,7 @@ import {
     round1,
     sameSports,
     SPORTS,
+    weekAverages,
     weekLabel,
     weekTotal,
     withDay,
@@ -448,13 +449,21 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerClass: compact ? 'px-1' : undefined,
         },
         ...(compact ? [] : [{
+            headerName: '5 wk avg',
+            colId: 'average',
+            width: 85,
+            valueGetter: ({ data }) => data.fiveWeekAverage,
+            valueFormatter: ({ value }) => (value === null ? '' : `${value}`),
+            // The weeks without stats yet: the planned average.
+            cellClassRules: { 'has-text-grey': ({ data }) => data.averagePlanned },
+            tooltipValueGetter: ({ data }) => (data.averagePlanned ? 'Planned 5-week average' : undefined),
+        },
+        {
             headerName: '±',
+            headerTooltip: 'Change of the 5-week average from the week before',
             colId: 'diff',
             width: 65,
-            valueGetter: ({ data }) => {
-                const plan = weekTotal(data.days);
-                return data.actual && plan > 0 ? round1(data.actual.totalMiles - plan) : null;
-            },
+            valueGetter: ({ data }) => data.fiveWeekChange,
             valueFormatter: ({ value }) => (value === null ? '' : `${value > 0 ? '+' : ''}${value}`),
             cellClassRules: {
                 'has-text-success': ({ value }) => value !== null && value >= 0,
@@ -472,8 +481,30 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         updateWeek(data.weekStart, (week) => ({ days: withDay(week.days, colDef.colId, newValue) }));
     };
 
-    // Newest first, like the stats table.
-    const rows = useMemo(() => weeks.toReversed(), [weeks]);
+    // The 5-week averages, also of the weeks of the chart: the table's first weeks need the ones before.
+    const averages = useMemo(() => {
+        const byStart = new Map([...(loadedChartWeeks ?? []), ...weeks].map((week) => [week.weekStart, week]));
+        return weekAverages([...byStart.values()], currentWeek);
+    }, [loadedChartWeeks, weeks, currentWeek]);
+
+    // Newest first, like the stats table. Each week with its 5-week average (the actual one, else the
+    // planned one) and its change from the week before.
+    const rows = useMemo(() => {
+        const shownAverage = (weekStart) => {
+            const { actualAverage = null, plannedAverage = null } = averages.get(weekStart) ?? {};
+            return { average: actualAverage ?? plannedAverage, planned: actualAverage === null && plannedAverage !== null };
+        };
+        return weeks.toReversed().map((week) => {
+            const { average, planned } = shownAverage(week.weekStart);
+            const { average: previous } = shownAverage(addWeeks(week.weekStart, -1));
+            return {
+                ...week,
+                fiveWeekAverage: average,
+                averagePlanned: planned,
+                fiveWeekChange: average === null || previous === null ? null : round1(average - previous),
+            };
+        });
+    }, [weeks, averages]);
     const selection = rows.filter((week) => selectedWeeks.includes(week.weekStart));
 
     // Ctrl/⌘+click adds a day to / removes it from the selected days; Shift+click selects up to it.
@@ -653,7 +684,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                         ? (compact
                             ? 'Tap a day to plan it, or a week to copy and paste it.'
                             : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')
-                        : 'Relative miles: bike ÷3, swim ×4, tennis ×2.')}
+                        : 'Relative miles: bike ÷3.5, swim ×4, tennis ×2.')}
                 </span>
                 {!editable && <a href={connectUrl} className="button is-small mb-0 ml-2">Connect to edit</a>}
             </div>

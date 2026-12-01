@@ -4,6 +4,7 @@ import {
     cellsBetween,
     chartRange,
     chartWeeks,
+    weekAverages,
     hasPlan,
     normalizeWeek,
     relativeMiles,
@@ -15,12 +16,12 @@ import {
 } from './plan.js';
 
 describe('relativeMiles', () => {
-    it('weights each sport like the stats (bike ÷3, swim ×4, tennis ×2)', () => {
+    it('weights each sport like the stats (bike ÷3.5, swim ×4, tennis ×2)', () => {
         expect(relativeMiles({ Run: 5 })).toBe(5);
-        expect(relativeMiles({ Bike: 30 })).toBe(10);
+        expect(relativeMiles({ Bike: 35 })).toBe(10);
         expect(relativeMiles({ Swim: 1 })).toBe(4);
         expect(relativeMiles({ Tennis: 1.5 })).toBe(3);
-        expect(relativeMiles({ Run: 5, Bike: 30, Swim: 1, Tennis: 1.5 })).toBe(22);
+        expect(relativeMiles({ Run: 5, Bike: 35, Swim: 1, Tennis: 1.5 })).toBe(22);
     });
 
     it('treats a missing day, missing sports and junk as 0', () => {
@@ -32,7 +33,7 @@ describe('relativeMiles', () => {
 
 describe('weekTotal', () => {
     it('adds the relative miles of every day', () => {
-        expect(weekTotal({ Mon: { Run: 5 }, Wed: { Bike: 30 }, Sun: { Swim: 1 } })).toBe(19);
+        expect(weekTotal({ Mon: { Run: 5 }, Wed: { Bike: 35 }, Sun: { Swim: 1 } })).toBe(19);
         expect(weekTotal({})).toBe(0);
     });
 });
@@ -115,9 +116,13 @@ describe('chartRange', () => {
 
 const run = (miles) => ({ Mon: { Run: miles } });
 
-// Every week of chartRange('2026-11-23'), as the API returns them; `plans` by week.
-const loaded = (plans = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
-    .map((weekStart) => ({ weekStart, days: plans[weekStart] ?? {} }));
+// Every week of chartRange('2026-11-23'), as the API returns them; `plans` and `actuals` (miles) by week.
+const loaded = (plans = {}, actuals = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
+    .map((weekStart) => ({
+        weekStart,
+        days: plans[weekStart] ?? {},
+        actual: weekStart in actuals ? { totalMiles: actuals[weekStart], fiveWeekAverage: 0 } : null,
+    }));
 
 const byStart = (weeks) => Object.fromEntries(weeks.map((week) => [week.weekStart, week]));
 
@@ -133,16 +138,29 @@ describe('chartWeeks', () => {
         expect(weeks[44]).toBe('2027-05-24');
     });
 
-    it('averages the plans of the week and the 4 before it, a week without plan counting as 0', () => {
+    it('averages the plan of the week and the actual miles of the 4 done before it', () => {
         const weeks = byStart(chartWeeks(loaded({
-            '2026-06-22': run(10), // Before the chart: only counts for the average.
+            '2026-06-22': run(99), // Done: its actual miles count, not its plan.
             '2026-07-20': run(5),
-            '2026-11-02': run(4),
             '2026-11-16': run(6),
+        }, {
+            '2026-06-22': 10, // Before the chart: only counts for the average.
+            '2026-11-02': 4,
+            '2026-11-16': 50, // The week itself: its plan counts.
         }), [], CURRENT));
 
         expect(weeks['2026-07-20'].plannedAverage).toBe(3); // (10 + 0 + 0 + 0 + 5) / 5
         expect(weeks['2026-11-16'].plannedAverage).toBe(2); // (0 + 0 + 4 + 0 + 6) / 5
+    });
+
+    it('counts the plans of the current and later weeks', () => {
+        const weeks = byStart(chartWeeks(loaded({
+            '2026-11-16': run(99),
+            [CURRENT]: run(8),
+            '2026-11-30': run(10),
+        }, { '2026-11-09': 2, '2026-11-16': 6, [CURRENT]: 3 }), [], CURRENT));
+
+        expect(weeks['2026-11-30'].plannedAverage).toBe(5.2); // (0 + 2 + 6 + 8 planned + 10) / 5
     });
 
     it('has no planned average for a week without plan', () => {
@@ -172,5 +190,17 @@ describe('chartWeeks', () => {
         const weeks = chartWeeks(loaded(), [{ weekStart: '2026-01-05', days: run(3) }], CURRENT);
 
         expect(weeks.some((week) => week.weekStart === '2026-01-05')).toBe(false);
+    });
+});
+
+describe('weekAverages', () => {
+    it('has the actual average of the stats, null without stats', () => {
+        const averages = weekAverages([
+            { weekStart: '2026-11-16', days: {}, actual: { totalMiles: 6, fiveWeekAverage: 4.2 } },
+            { weekStart: '2026-11-23', days: {}, actual: null },
+        ], '2026-11-23');
+
+        expect(averages.get('2026-11-16').actualAverage).toBe(4.2);
+        expect(averages.get('2026-11-23').actualAverage).toBeNull();
     });
 });

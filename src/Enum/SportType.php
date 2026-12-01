@@ -32,7 +32,7 @@ enum SportType: string
     {
         return match ($this) {
             self::Run => $distance,
-            self::Bike => $distance / 3,
+            self::Bike => $distance / 3.5,
             self::Swim => $distance * 4,
             self::Tennis => $distance * 2,
         };

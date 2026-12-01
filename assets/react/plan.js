@@ -7,7 +7,7 @@ export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 // Same weighting as the stats (App\Enum\SportType::relativeDistance()).
 export const SPORTS = [
     { type: 'Run', icon: 'person-running', factor: 1 },
-    { type: 'Bike', icon: 'person-biking', factor: 1 / 3 },
+    { type: 'Bike', icon: 'person-biking', factor: 1 / 3.5 },
     { type: 'Swim', icon: 'person-swimming', factor: 4 },
     { type: 'Tennis', icon: 'table-tennis-paddle-ball', factor: 2 },
 ];
@@ -83,30 +83,40 @@ export const chartRange = (currentWeek) => ({
 });
 
 /**
- * The weeks of the chart, oldest first, each with its planned 5-week average (`plannedAverage`, null for a
- * week without plan). `loaded` are the weeks of chartRange(); `latest` overrides them (e.g. the weeks
- * being edited).
+ * The 5-week averages of each week: `plannedAverage`, of the week's plan and the 4 weeks before it, which
+ * count their actual miles once done (before the current week) and their plan otherwise; null for a week
+ * without plan, or without all 5 weeks in `weeks`. `actualAverage`: the stats' (null without stats).
+ *
+ * Returns a Map by weekStart.
+ */
+export const weekAverages = (weeks, currentWeek) => {
+    const byStart = new Map(weeks.map((week) => [week.weekStart, week]));
+    const miles = (week, planned) => (planned || week.weekStart >= currentWeek
+        ? weekTotal(week.days)
+        : week.actual?.totalMiles ?? 0);
+
+    return new Map(weeks.map((week) => {
+        const counted = Array.from({ length: AVERAGE_WEEKS }, (_, index) => byStart.get(addWeeks(week.weekStart, -index)));
+        const planned = weekTotal(week.days) <= 0 || counted.includes(undefined)
+            ? null
+            : round1(counted.reduce((sum, other, index) => sum + miles(other, index === 0), 0) / AVERAGE_WEEKS);
+        return [week.weekStart, { plannedAverage: planned, actualAverage: week.actual?.fiveWeekAverage ?? null }];
+    }));
+};
+
+/**
+ * The weeks of the chart, oldest first, each with its planned 5-week average (`plannedAverage`, see
+ * weekAverages()). `loaded` are the weeks of chartRange(); `latest` overrides them (e.g. the weeks being
+ * edited).
  */
 export const chartWeeks = (loaded, latest, currentWeek) => {
     const byStart = new Map([...loaded, ...latest].map((week) => [week.weekStart, week]));
     const all = [...byStart.values()].toSorted((a, b) => a.weekStart.localeCompare(b.weekStart));
+    const averages = weekAverages(all, currentWeek);
     const first = addWeeks(currentWeek, -CHART_WEEKS_BEFORE);
     const last = addWeeks(first, CHART_WEEKS - 1);
 
     return all
-        .map((week) => {
-            const plan = weekTotal(week.days);
-            if (plan <= 0) {
-                return { ...week, plannedAverage: null };
-            }
-            // A week without plan counts as 0; without all 5 weeks loaded (the chart's weeks could not be),
-            // there is no average.
-            const since = addWeeks(week.weekStart, -(AVERAGE_WEEKS - 1));
-            const plans = all
-                .filter((other) => other.weekStart >= since && other.weekStart <= week.weekStart)
-                .map((other) => weekTotal(other.days));
-            const average = plans.length < AVERAGE_WEEKS ? null : round1(plans.reduce((sum, miles) => sum + miles, 0) / AVERAGE_WEEKS);
-            return { ...week, plannedAverage: average };
-        })
-        .filter((week) => week.weekStart >= first && week.weekStart <= last);
+        .filter((week) => week.weekStart >= first && week.weekStart <= last)
+        .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
 };
