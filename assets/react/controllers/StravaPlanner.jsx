@@ -216,7 +216,13 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     // Phones: all 7 days fit; totals go under the week, the other columns are hidden.
     const compact = useMediaQuery('(max-width: 768px)');
 
-    const theme = useMemo(() => (dark ? themeQuartz.withPart(colorSchemeDark) : themeQuartz), [dark]);
+    // Half the default side padding of the cells (16px), for more room in the narrow columns below. Their
+    // widths add up to at most 910px, so the grid fits its container (is-max-desktop) from a 1024px
+    // window on (928px).
+    const theme = useMemo(() => {
+        const base = themeQuartz.withParams({ cellHorizontalPaddingScale: 0.5 });
+        return dark ? base.withPart(colorSchemeDark) : base;
+    }, [dark]);
 
     useEffect(() => {
         api(apiUrl)
@@ -390,7 +396,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerName: compact ? 'Wk' : 'Week',
             field: 'weekStart',
             pinned: 'left',
-            width: compact ? 52 : 100,
+            width: compact ? 52 : 85,
             cellClass: compact ? 'has-text-weight-bold px-1' : 'has-text-weight-bold',
             headerClass: compact ? 'px-1' : undefined,
             cellRenderer: WeekCellRenderer,
@@ -400,7 +406,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         ...DAYS.map((day) => ({
             headerName: day,
             colId: day,
-            minWidth: compact ? 28 : 70,
+            minWidth: compact ? 28 : 65,
             flex: 1,
             editable,
             cellClass: compact ? 'is-flex is-align-items-center px-1' : 'is-flex is-align-items-center',
@@ -425,7 +431,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         {
             headerName: 'Plan',
             colId: 'plan',
-            width: compact ? 40 : 75,
+            width: compact ? 40 : 65,
             valueGetter: ({ data }) => round1(weekTotal(data.days)),
             valueFormatter: ({ value }) => (value > 0 ? `${value}` : ''),
             cellClass: compact ? 'has-text-weight-bold px-1' : 'has-text-weight-bold',
@@ -434,7 +440,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         {
             headerName: compact ? 'Act' : 'Actual',
             colId: 'actual',
-            width: compact ? 40 : 75,
+            width: compact ? 40 : 70,
             valueGetter: ({ data }) => data.actual?.totalMiles ?? null,
             valueFormatter: ({ value }) => (value === null ? '' : `${value}`),
             cellClass: compact ? 'px-1' : undefined,
@@ -443,7 +449,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         ...(compact ? [] : [{
             headerName: '5 wk avg',
             colId: 'average',
-            width: 85,
+            width: 80,
             valueGetter: ({ data }) => data.fiveWeekAverage,
             valueFormatter: ({ value }) => (value === null ? '' : `${value}`),
             // The planned average: from the current week on, or without stats.
@@ -454,7 +460,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerName: '±',
             headerTooltip: 'Change of the 5-week average from the week before',
             colId: 'diff',
-            width: 65,
+            width: 55,
             valueGetter: ({ data }) => data.fiveWeekChange,
             valueFormatter: ({ value }) => (value === null ? '' : `${value > 0 ? '+' : ''}${value}`),
             cellClassRules: {

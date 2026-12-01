@@ -108,3 +108,12 @@ test('copies a day into the days selected with the keyboard held', async ({ page
     await expect(day(weeks[0], 'Thu')).toHaveText('');
     await expect(day(weeks[1], 'Mon')).toHaveText('7');
 });
+
+test('fits the grid in the page without scrolling sideways', async ({ page }) => {
+    // The narrowest desktop and a wide screen: the table's container is a desktop's width.
+    for (const width of [1024, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        const viewport = page.locator('.strava-plan-grid .ag-center-cols-viewport');
+        await expect.poll(() => viewport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    }
+});
