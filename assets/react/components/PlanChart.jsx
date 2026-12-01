@@ -12,23 +12,28 @@ import {
 } from 'chart.js';
 import React, { useEffect, useRef } from 'react';
 import { round1, weekLabel, weekTotal } from '../plan.js';
+import useMediaQuery from './useMediaQuery.js';
 
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip);
 
 // Validated for contrast and colorblind separation on both the light and dark page backgrounds.
 const COLOR_ACTUAL = '#3987e5';
 const COLOR_PLAN = '#199e70';
-// The 5-week averages: darker shades of their columns' colors.
-const COLOR_ACTUAL_AVERAGE = '#1c4f9c';
-const COLOR_PLAN_AVERAGE = '#0b6146';
 const COLOR_MUTED = '#898781';
 const COLOR_GRID = 'rgba(137, 135, 129, 0.25)';
 
-const LEGEND = [
+// The 5-week averages: dark shades of their columns' colors; in dark mode light ones, which stand out on
+// the dark background (at least 7:1 on either).
+const AVERAGE_COLORS = {
+    light: { actual: '#1c4f9c', planned: '#0b6146' },
+    dark: { actual: '#9cc4f8', planned: '#5fd6a6' },
+};
+
+const legend = (averageColors) => [
     { label: 'Planned', color: COLOR_PLAN },
     { label: 'Actual', color: COLOR_ACTUAL },
-    { label: 'Planned 5 wk avg', color: COLOR_PLAN_AVERAGE, line: 'dashed' },
-    { label: 'Actual 5 wk avg', color: COLOR_ACTUAL_AVERAGE, line: 'solid' },
+    { label: 'Planned 5 wk avg', color: averageColors.planned, line: 'dashed' },
+    { label: 'Actual 5 wk avg', color: averageColors.actual, line: 'solid' },
 ];
 
 const BAR = {
@@ -51,6 +56,7 @@ export default function PlanChart({ weeks, currentWeek }) {
     const canvasRef = useRef(null);
     const chartRef = useRef(null);
     const scrolledRef = useRef(false);
+    const averageColors = AVERAGE_COLORS[useMediaQuery('(prefers-color-scheme: dark)') ? 'dark' : 'light'];
 
     useEffect(() => {
         chartRef.current = new Chart(canvasRef.current, {
@@ -96,8 +102,8 @@ export default function PlanChart({ weeks, currentWeek }) {
                     type: 'line',
                     label: 'Planned 5 wk avg',
                     data: weeks.map((week) => week.plannedAverage ?? null),
-                    borderColor: COLOR_PLAN_AVERAGE,
-                    backgroundColor: COLOR_PLAN_AVERAGE,
+                    borderColor: averageColors.planned,
+                    backgroundColor: averageColors.planned,
                     borderWidth: 2,
                     borderDash: [5, 4],
                     pointRadius: 1.5,
@@ -109,8 +115,8 @@ export default function PlanChart({ weeks, currentWeek }) {
                     type: 'line',
                     label: 'Actual 5 wk avg',
                     data: weeks.map((week) => week.actual?.fiveWeekAverage ?? null),
-                    borderColor: COLOR_ACTUAL_AVERAGE,
-                    backgroundColor: COLOR_ACTUAL_AVERAGE,
+                    borderColor: averageColors.actual,
+                    backgroundColor: averageColors.actual,
                     borderWidth: 2,
                     pointRadius: 1.5,
                     pointHoverRadius: 3,
@@ -148,12 +154,12 @@ export default function PlanChart({ weeks, currentWeek }) {
             const box = container.getBoundingClientRect();
             container.scrollBy({ left: weekX - (box.left + box.width / 3) });
         }
-    }, [weeks, currentWeek]);
+    }, [weeks, currentWeek, averageColors]);
 
     return (
         <>
         <div className="is-flex is-justify-content-flex-end is-flex-wrap-wrap is-size-7 mb-1" style={{ gap: '0.25rem 1rem', color: COLOR_MUTED }}>
-            {LEGEND.map(({ label: name, color, line }) => (
+            {legend(averageColors).map(({ label: name, color, line }) => (
                 <span key={name} className="is-flex is-align-items-center" style={{ gap: '0.375rem' }}>
                     <span
                         aria-hidden="true"

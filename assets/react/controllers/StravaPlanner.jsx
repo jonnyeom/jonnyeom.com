@@ -10,9 +10,10 @@ import {
     ValidationModule,
 } from 'ag-grid-community';
 import { AgGridReact, useGridCellEditor } from 'ag-grid-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PlanChart from '../components/PlanChart.jsx';
 import useChartWeeks from '../components/useChartWeeks.js';
+import useMediaQuery from '../components/useMediaQuery.js';
 import WeekActionBar from '../components/WeekActionBar.jsx';
 import {
     addWeeks,
@@ -78,15 +79,6 @@ const useLatestState = (initial) => {
 
     return [value, set, ref];
 };
-
-const useMediaQuery = (media) => useSyncExternalStore(
-    (onChange) => {
-        const query = window.matchMedia(media);
-        query.addEventListener('change', onChange);
-        return () => query.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia(media).matches,
-);
 
 /** Day cell: relative miles and the icons of the planned sports (on phones: "*" for several sports). */
 const DayCellRenderer = ({ value, compact, editable }) => {
@@ -471,7 +463,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             },
         },
         // Edited from the week bar (select the week, Notes).
-        { headerName: 'Notes', field: 'notes', minWidth: 180, flex: 2, tooltipField: 'notes' }]),
+        { headerName: 'Notes', field: 'notes', minWidth: 100, flex: 2, tooltipField: 'notes' }]),
     ], [editable, compact]);
 
     const rowClassRules = useMemo(() => ({ 'strava-plan-current-week': ({ data }) => data.weekStart === currentWeek }), [currentWeek]);
