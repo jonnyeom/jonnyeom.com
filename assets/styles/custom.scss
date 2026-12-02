@@ -240,4 +240,9 @@ h6:hover .heading-permalink,
   &::backdrop {
     background-color: rgba(10, 10, 10, 0.6);
   }
+
+  // Its edge, also on the darkened page in dark mode.
+  .box {
+    border: 1px solid var(--bulma-border);
+  }
 }

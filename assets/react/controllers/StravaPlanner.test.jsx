@@ -234,8 +234,23 @@ describe('StravaPlanner', () => {
             fireEvent.click(within(dialog).getByText('Easy week'));
             expect(dialog).toHaveProperty('open', true);
 
+            // Selecting the text, ending outside the box: stays open.
+            fireEvent.pointerDown(within(dialog).getByText('Easy week'));
+            fireEvent.click(dialog);
+            expect(dialog).toHaveProperty('open', true);
+
+            fireEvent.pointerDown(dialog);
             fireEvent.click(dialog);
             await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+
+        it('shows them with Enter', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.keyDown(dayCell('2026-11-23', 'notes'), { key: 'Enter' });
+
+            expect(await screen.findByRole('dialog', { name: 'Notes 11.23' })).toHaveTextContent('Easy week');
         });
 
         it('shows them on phones when the week is tapped, without editing', async () => {

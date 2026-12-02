@@ -409,7 +409,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerClass: compact ? 'px-1' : undefined,
             cellRenderer: WeekCellRenderer,
             cellRendererParams: { compact },
-            cellStyle: ({ data }) => (editable || (compact && data.notes) ? { cursor: 'pointer' } : undefined),
+            cellClassRules: { 'is-clickable': ({ data }) => editable || (compact && Boolean(data.notes)) },
         },
         ...DAYS.map((day) => ({
             headerName: day,
@@ -484,7 +484,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             minWidth: 100,
             flex: 2,
             tooltipField: 'notes',
-            cellStyle: ({ value }) => (value ? { cursor: 'pointer' } : undefined),
+            cellClassRules: { 'is-clickable': ({ value }) => Boolean(value) },
         }]),
     ], [editable, compact, touch]);
 
@@ -535,12 +535,14 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             : [...current, cell]));
     };
 
+    // Tapping the notes (or Enter on them) shows them in full; on phones (no Notes column) tapping the week,
+    // without editing (else it selects the week, and its bar shows the notes).
+    const opensNotes = (colDef, data) => Boolean(data.notes)
+        && (colDef.field === 'notes' || (compact && !editable && colDef.field === 'weekStart'));
+
     // Tapping a week adds it to / removes it from the selection; tapping a day edits it.
     const onCellClicked = ({ colDef, data, event, api: grid }) => {
-        // Tapping the notes shows them in full; on phones (no Notes column) tapping the week, without
-        // editing (else it selects the week, and its bar shows the notes).
-        const notesTapped = colDef.field === 'notes' || (compact && !editable && colDef.field === 'weekStart');
-        if (notesTapped && data.notes) {
+        if (opensNotes(colDef, data)) {
             setNotesWeek(data);
             return;
         }
@@ -584,8 +586,12 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     // Ctrl/⌘+C copies the focused day, or the focused week in the other columns. Ctrl/⌘+V pastes what was
     // copied last: a day into the selected days (or the focused day when none are), a week as above.
     // Escape unselects the days and forgets what was copied. Left alone in an open editor, where they
-    // copy and paste text.
+    // copy and paste text. Enter on notes shows them in full.
     const onCellKeyDown = ({ event, data, colDef, api: grid }) => {
+        if (event.key === 'Enter' && opensNotes(colDef, data)) {
+            setNotesWeek(data);
+            return;
+        }
         if (!editable || grid.getEditingCells().length > 0) {
             return;
         }
@@ -669,9 +675,18 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             return undefined;
         }
         dialog.showModal();
-        const closeOutside = (event) => event.target === dialog && dialog.close();
+        // Only a tap that starts outside the box too: selecting its text may end outside it.
+        let downOutside = false;
+        const onPointerDown = (event) => {
+            downOutside = event.target === dialog;
+        };
+        const closeOutside = (event) => downOutside && event.target === dialog && dialog.close();
+        dialog.addEventListener('pointerdown', onPointerDown);
         dialog.addEventListener('click', closeOutside);
-        return () => dialog.removeEventListener('click', closeOutside);
+        return () => {
+            dialog.removeEventListener('pointerdown', onPointerDown);
+            dialog.removeEventListener('click', closeOutside);
+        };
     }, [notesOpen]);
 
     // Escape cancels the drag, and so does losing the corner (when its day is cleared).
@@ -832,24 +847,24 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                     )}
                 </div>
                 {notesWeek && (
-                <dialog
-                    ref={notesDialog}
-                    className="strava-plan-notes"
-                    aria-labelledby="strava-plan-notes-title"
-                    onClose={() => setNotesWeek(null)}
-                >
-                    <div className="box mb-0">
-                        <div className="is-flex is-justify-content-space-between is-align-items-start mb-2">
-                            <p id="strava-plan-notes-title" className="has-text-weight-semibold mb-0">
-                                Notes {weekLabel(notesWeek.weekStart)}
-                            </p>
-                            <button type="button" className="delete ml-3" aria-label="Close" onClick={() => notesDialog.current.close()} />
+                    <dialog
+                        ref={notesDialog}
+                        className="strava-plan-notes"
+                        aria-labelledby="strava-plan-notes-title"
+                        onClose={() => setNotesWeek(null)}
+                    >
+                        <div className="box mb-0">
+                            <div className="is-flex is-justify-content-space-between is-align-items-start mb-2">
+                                <p id="strava-plan-notes-title" className="has-text-weight-semibold mb-0">
+                                    Notes {weekLabel(notesWeek.weekStart)}
+                                </p>
+                                <button type="button" className="delete ml-3" aria-label="Close" onClick={() => notesDialog.current.close()} />
+                            </div>
+                            <p className="mb-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{notesWeek.notes}</p>
                         </div>
-                        <p className="mb-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{notesWeek.notes}</p>
-                    </div>
-                </dialog>
-            )}
-            {/* Room for the floating week bar, so it doesn't cover the last rows. */}
+                    </dialog>
+                )}
+                {/* Room for the floating week bar, so it doesn't cover the last rows. */}
                 {selection.length > 0 && <div style={{ height: '6rem' }} />}
             </div>
         </>
