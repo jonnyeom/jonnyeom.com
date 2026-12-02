@@ -8,11 +8,29 @@ use App\Service\Strava\AthleteGuard;
 use League\OAuth2\Client\Token\AccessToken;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 
 final class AthleteGuardTest extends TestCase
 {
+    public function testAllowsOnlyTheListedAthletes(): void
+    {
+        $guard = new AthleteGuard(' 12345, 67890 ,12345');
+
+        self::assertSame([12345, 67890], $guard->getAllowedAthleteIds());
+        self::assertTrue($guard->isAllowed('12345'));
+        self::assertTrue($guard->isAllowed(67890));
+        self::assertFalse($guard->isAllowed('99999'));
+    }
+
+    public function testIgnoresInvalidEntriesInTheList(): void
+    {
+        $guard = new AthleteGuard('abc,12345,,-1');
+
+        self::assertSame([12345], $guard->getAllowedAthleteIds());
+    }
+
     public function testAllowsOnlyConfiguredAthlete(): void
     {
         $guard = new AthleteGuard('12345');
@@ -38,7 +56,7 @@ final class AthleteGuardTest extends TestCase
     {
         $guard = new AthleteGuard($invalid);
 
-        self::assertNull($guard->getAllowedAthleteId());
+        self::assertSame([], $guard->getAllowedAthleteIds());
         self::assertFalse($guard->isAllowed($invalid));
         self::assertFalse($guard->isAllowed(0));
         self::assertFalse($guard->isAllowed(null));
@@ -79,23 +97,40 @@ final class AthleteGuardTest extends TestCase
 
     public function testConnectStoresOnlyTheAthleteIdInTheSession(): void
     {
-        $guard   = new AthleteGuard('12345');
+        $guard   = new AthleteGuard('12345,67890');
         $session = new Session(new MockArraySessionStorage());
         $session->set(AthleteGuard::LEGACY_TOKEN_SESSION_KEY, new AccessToken(['access_token' => 'old']));
 
         self::assertFalse($guard->isConnected($session));
 
-        $guard->connect($session);
+        $guard->connect($session, 67890);
 
-        self::assertTrue($guard->isConnected($session));
-        self::assertSame(['strava_athlete_id' => 12345], $session->all());
+        self::assertSame(67890, $guard->getConnectedAthleteId($session));
+        self::assertSame(['strava_athlete_id' => 67890], $session->all());
+    }
+
+    public function testAnAthleteRemovedFromTheListIsNoLongerConnected(): void
+    {
+        $session = new Session(new MockArraySessionStorage());
+        (new AthleteGuard('12345,67890'))->connect($session, 67890);
+
+        self::assertNull((new AthleteGuard('12345'))->getConnectedAthleteId($session));
+    }
+
+    public function testWithoutASessionCookieNobodyIsConnected(): void
+    {
+        $request = new Request();
+        $request->setSession(new Session(new MockArraySessionStorage()));
+        $request->getSession()->set(AthleteGuard::SESSION_KEY, 12345);
+
+        self::assertNull((new AthleteGuard('12345'))->getConnectedAthleteIdFromRequest($request));
     }
 
     public function testDisconnectClearsTheSession(): void
     {
         $guard   = new AthleteGuard('12345');
         $session = new Session(new MockArraySessionStorage());
-        $guard->connect($session);
+        $guard->connect($session, 12345);
         $session->set(AthleteGuard::LEGACY_TOKEN_SESSION_KEY, new AccessToken(['access_token' => 'old']));
 
         $guard->disconnect($session);

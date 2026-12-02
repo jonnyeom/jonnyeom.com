@@ -38,35 +38,43 @@ final class StravaPlanApiControllerTest extends WebTestCase
         self::getContainer()->set(WeeklyPlanManager::class, $this->planManager);
     }
 
-    public function testListIsPublicAndNotEditableWithoutAConnection(): void
+    public function testListNeedsAStravaConnection(): void
     {
+        $this->planManager->expects($this->never())->method('getWeeks');
+
+        $this->client->request('GET', '/api/strava/plans');
+
+        self::assertResponseStatusCodeSame(403);
+    }
+
+    public function testListIsTheConnectedAthletesOwnPlan(): void
+    {
+        $this->connect(67890);
         $this->planManager
             ->expects($this->once())
             ->method('getWeeks')
-            ->with(new DateTimeImmutable('2026-11-02'), 3)
+            ->with(67890, new DateTimeImmutable('2026-11-02'), 3)
             ->willReturn([['weekStart' => '2026-11-02']]);
 
         $this->client->request('GET', '/api/strava/plans?from=2026-11-02&weeks=3');
 
         self::assertResponseIsSuccessful();
-        $body = $this->responseJson();
-        self::assertFalse($body['editable']);
-        self::assertSame([['weekStart' => '2026-11-02']], $body['weeks']);
+        self::assertSame([['weekStart' => '2026-11-02']], $this->responseJson()['weeks']);
     }
 
-    public function testListIsEditableForTheConnectedAthlete(): void
+    public function testAnAthleteNotInTheListIsNotConnected(): void
     {
-        $this->planManager->method('getWeeks')->willReturn([]);
-        $this->connect();
+        $this->connect(99999);
+        $this->planManager->expects($this->never())->method('getWeeks');
 
         $this->client->request('GET', '/api/strava/plans');
 
-        self::assertResponseIsSuccessful();
-        self::assertTrue($this->responseJson()['editable']);
+        self::assertResponseStatusCodeSame(403);
     }
 
     public function testListRejectsAWeekThatDoesNotStartOnMonday(): void
     {
+        $this->connect();
         $this->planManager->expects($this->never())->method('getWeeks');
 
         $this->client->request('GET', '/api/strava/plans?from=2026-11-03');
@@ -76,6 +84,7 @@ final class StravaPlanApiControllerTest extends WebTestCase
 
     public function testListRejectsAMalformedWeek(): void
     {
+        $this->connect();
         $this->client->request('GET', '/api/strava/plans?from=2026%00');
 
         self::assertResponseStatusCodeSame(400);
@@ -96,7 +105,7 @@ final class StravaPlanApiControllerTest extends WebTestCase
         $this->planManager
             ->expects($this->once())
             ->method('save')
-            ->with(new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week')
+            ->with(12345, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week')
             ->willReturn(['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Build week', 'actual' => null]);
 
         $this->putJson('/api/strava/plans/2026-11-23', [
@@ -155,12 +164,22 @@ final class StravaPlanApiControllerTest extends WebTestCase
         self::assertStringStartsWith($currentWeek->modify('+2 weeks')->format('Y-m-d') . ',', $lines[2]);
     }
 
+    public function testExportNeedsAStravaConnection(): void
+    {
+        $this->planManager->expects($this->never())->method('getWeeks');
+
+        $this->client->request('GET', '/api/strava/plans.csv');
+
+        self::assertResponseStatusCodeSame(403);
+    }
+
     public function testExportIsACsvDownload(): void
     {
+        $this->connect();
         $this->planManager
             ->expects($this->once())
             ->method('getWeeks')
-            ->with(new DateTimeImmutable('2026-11-23'), 2)
+            ->with(12345, new DateTimeImmutable('2026-11-23'), 2)
             ->willReturn([
                 [
                     'weekStart' => '2026-11-23',
@@ -206,7 +225,7 @@ final class StravaPlanApiControllerTest extends WebTestCase
         $this->planManager
             ->expects($this->once())
             ->method('saveMany')
-            ->with([
+            ->with(12345, [
                 '2026-11-23' => ['days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Easy'],
                 '2026-11-30' => ['days' => [], 'notes' => null],
             ])
@@ -240,13 +259,13 @@ final class StravaPlanApiControllerTest extends WebTestCase
         );
     }
 
-    private function connect(): void
+    private function connect(int $athleteId = 12345): void
     {
         $sessionFactory = self::getContainer()->get('session.factory');
         self::assertInstanceOf(SessionFactoryInterface::class, $sessionFactory);
 
         $session = $sessionFactory->createSession();
-        $session->set(AthleteGuard::SESSION_KEY, '12345');
+        $session->set(AthleteGuard::SESSION_KEY, $athleteId);
         $session->save();
 
         $this->client->getCookieJar()->set(new Cookie($session->getName(), $session->getId()));

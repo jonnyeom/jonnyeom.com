@@ -63,6 +63,6 @@ class DailyStat
     public function getRelativeMiles(): float
     {
         // Meters >> Miles.
-        return round($this->distance / 1609.34, 1);
+        return round($this->distance / WeeklyStat::METERS_PER_MILE, 1);
     }
 }

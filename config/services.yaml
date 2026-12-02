@@ -34,5 +34,5 @@ services:
 
     App\Service\Strava\AthleteGuard:
         arguments:
-            # The only Strava athlete allowed to connect. Empty = nobody can connect.
-            $allowedAthleteId: '%env(STRAVA_ATHLETE_ID)%'
+            # The Strava athletes allowed to connect, comma separated. Empty = nobody can connect.
+            $allowedAthleteIds: '%env(STRAVA_ATHLETE_IDS)%'

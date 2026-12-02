@@ -1,4 +1,5 @@
 <div {{ attributes }}>
+    {% set metersPerMile = constant('App\\Model\\Strava\\WeeklyStat::METERS_PER_MILE') %}
     {% if this.error %}
         <div class="notification is-danger">{{ this.error }}</div>
     {% else %}
@@ -93,7 +94,7 @@
                                                         <span class="icon">
                                                             <i class="fas fa-{{ dailyStat.getSportIcon(activity.sport_type) ?? 'circle-question' }}"></i>
                                                         </span>
-                                                        <span class="ml-1">{{ (activity.distance/1609.34)|round(1) }} mi</span>
+                                                        <span class="ml-1">{{ (activity.distance/metersPerMile)|round(1) }} mi</span>
                                                         <span class="ml-2 has-text-grey is-size-7">{{ activity.sport_type }}</span>
                                                     </div>
                                                 {% endfor %}
@@ -106,12 +107,12 @@
                         <td><b>{{ weeklyStat.totalMiles }}<span class="is-hidden-mobile">{{ ' mi' }}</span></b></td>
                         <td>
                             {% if not loop.first and date('D') != 'Sun' %}<b>{% endif %}
-                                {{ (weeklyStat.fiveWeekAverage/1609.34)|round(1) }}<span class="is-hidden-mobile">{{ ' mi' }}</span>
+                                {{ (weeklyStat.fiveWeekAverage/metersPerMile)|round(1) }}<span class="is-hidden-mobile">{{ ' mi' }}</span>
                             {% if not loop.first and date('D') != 'Sun' %}</b>{% endif %}
                         </td>
                         <td>
                             {% if not loop.last %}
-                                {{ ((weeklyStats[loop.index0].fiveWeekAverage - weeklyStats[loop.index].fiveWeekAverage)/1609.34)|round(1) }}
+                                {{ ((weeklyStats[loop.index0].fiveWeekAverage - weeklyStats[loop.index].fiveWeekAverage)/metersPerMile)|round(1) }}
                             {% endif %}
                         </td>
                     </tr>

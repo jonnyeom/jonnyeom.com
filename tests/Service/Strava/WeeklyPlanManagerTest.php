@@ -7,12 +7,9 @@ namespace App\Tests\Service\Strava;
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
 use App\Repository\StravaWeeklyPlanRepository;
-use App\Repository\StravaWeeklyStatRepository;
-use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\WeeklyPlanManager;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
-use LogicException;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
@@ -23,6 +20,8 @@ use function array_column;
 final class WeeklyPlanManagerTest extends KernelTestCase
 {
     private const int ATHLETE_ID = 12345;
+
+    private const int OTHER_ATHLETE_ID = 67890;
 
     private EntityManagerInterface $entityManager;
 
@@ -51,30 +50,31 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->entityManager->getConnection()->executeStatement('DELETE FROM strava_weekly_stat');
     }
 
-    public function testWithoutAnAllowedAthleteWeeksAreEmptyAndNothingIsSaved(): void
+    public function testEachAthleteOnlySeesTheirOwnPlans(): void
     {
         $week = new DateTimeImmutable('2026-11-23');
-        $this->manager->save($week, ['Mon' => ['Run' => 5]], null);
+        $this->manager->save(self::ATHLETE_ID, $week, ['Mon' => ['Run' => 5]], null);
+        $this->manager->save(self::OTHER_ATHLETE_ID, $week, ['Mon' => ['Run' => 9]], null);
 
-        $statRepository = self::getContainer()->get(StravaWeeklyStatRepository::class);
-        self::assertInstanceOf(StravaWeeklyStatRepository::class, $statRepository);
-        $manager = new WeeklyPlanManager($this->entityManager, $this->repository, $statRepository, new AthleteGuard(''));
+        $stat = new StravaWeeklyStat(self::ATHLETE_ID, $week);
+        $stat->update(16093.4, 8046.7, ['Mon' => 16093.4], 1);
+        $this->entityManager->persist($stat);
+        $this->entityManager->flush();
+        $this->entityManager->clear();
 
         self::assertSame(
-            [['weekStart' => '2026-11-23', 'days' => [], 'notes' => null, 'actual' => null]],
-            $manager->getWeeks($week, 1),
+            [['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 9.0]], 'notes' => null, 'actual' => null]],
+            $this->manager->getWeeks(self::OTHER_ATHLETE_ID, $week, 1),
         );
-
-        $this->expectException(LogicException::class);
-        $manager->save($week, ['Mon' => ['Run' => 9]], null);
+        self::assertSame(['Mon' => ['Run' => 5.0]], $this->manager->getWeeks(self::ATHLETE_ID, $week, 1)[0]['days']);
     }
 
     public function testSaveCreatesThenReplacesTheWeeksPlan(): void
     {
         $week = new DateTimeImmutable('2026-11-23');
 
-        $this->manager->save($week, ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week');
-        $view = $this->manager->save($week, ['Tue' => ['Swim' => 1]], null);
+        $this->manager->save(self::ATHLETE_ID, $week, ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week');
+        $view = $this->manager->save(self::ATHLETE_ID, $week, ['Tue' => ['Swim' => 1]], null);
         $this->entityManager->clear();
 
         $plan = $this->repository->findOneByAthleteAndWeek(self::ATHLETE_ID, $week);
@@ -89,9 +89,9 @@ final class WeeklyPlanManagerTest extends KernelTestCase
     public function testSavingAnEmptyPlanRemovesIt(): void
     {
         $week = new DateTimeImmutable('2026-11-23');
-        $this->manager->save($week, ['Mon' => ['Run' => 5]], null);
+        $this->manager->save(self::ATHLETE_ID, $week, ['Mon' => ['Run' => 5]], null);
 
-        $this->manager->save($week, [], '');
+        $this->manager->save(self::ATHLETE_ID, $week, [], '');
         $this->entityManager->clear();
 
         self::assertNull($this->repository->findOneByAthleteAndWeek(self::ATHLETE_ID, $week));
@@ -100,7 +100,7 @@ final class WeeklyPlanManagerTest extends KernelTestCase
     public function testInvalidPlanIsNotStored(): void
     {
         try {
-            $this->manager->save(new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => -5]], null);
+            $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => -5]], null);
             self::fail('Expected an InvalidPlan exception');
         } catch (InvalidPlan) {
         }
@@ -110,7 +110,7 @@ final class WeeklyPlanManagerTest extends KernelTestCase
 
     public function testGetWeeksListsEveryWeekWithItsPlanAndActualMileage(): void
     {
-        $this->manager->save(new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5]], 'Easy');
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5]], 'Easy');
 
         $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
         $stat->update(16093.4, 8046.7, ['Mon' => 16093.4], 1);
@@ -118,7 +118,7 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->entityManager->flush();
         $this->entityManager->clear();
 
-        $weeks = $this->manager->getWeeks(new DateTimeImmutable('2026-11-16'), 3);
+        $weeks = $this->manager->getWeeks(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'), 3);
 
         self::assertSame(['2026-11-16', '2026-11-23', '2026-11-30'], array_column($weeks, 'weekStart'));
 
@@ -138,9 +138,9 @@ final class WeeklyPlanManagerTest extends KernelTestCase
 
     public function testSaveManySavesEveryWeek(): void
     {
-        $this->manager->save(new DateTimeImmutable('2026-11-30'), ['Mon' => ['Run' => 5]], null);
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-30'), ['Mon' => ['Run' => 5]], null);
 
-        $saved = $this->manager->saveMany([
+        $saved = $this->manager->saveMany(self::ATHLETE_ID, [
             '2026-11-30' => ['days' => [], 'notes' => null],
             '2026-11-23' => ['days' => ['Sat' => ['Run' => 10.0]], 'notes' => 'Long run'],
         ]);

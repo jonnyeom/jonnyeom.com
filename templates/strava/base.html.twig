@@ -11,17 +11,16 @@
                             <span>Home</span>
                         </a>
                     </li>
-                    <li{% if app.current_route == 'strava_metrics' %} class="is-active"{% endif %}>
-                        <a href="{{ path('strava_metrics') }}">Progress</a></li>
-                    <li{% if app.current_route == 'strava_plan' %} class="is-active"{% endif %}>
-                        <a href="{{ path('strava_plan') }}">Plan</a></li>
-                    <li class="is-info">
-                        {% if strava_connected() %}
-                            <a href="{{ path('strava_logout') }}">Logout</a>
-                        {% else %}
-                            <a href="{{ path('strava_connect_entry') }}">Connect</a>
-                        {% endif %}
-                    </li>
+                    {# The pages are private: until connected, Connect is the only one. #}
+                    {% if strava_connected() %}
+                        <li{% if app.current_route == 'strava_metrics' %} class="is-active"{% endif %}>
+                            <a href="{{ path('strava_metrics') }}">Progress</a></li>
+                        <li{% if app.current_route == 'strava_plan' %} class="is-active"{% endif %}>
+                            <a href="{{ path('strava_plan') }}">Plan</a></li>
+                        <li class="is-info"><a href="{{ path('strava_logout') }}">Logout</a></li>
+                    {% else %}
+                        <li class="is-info is-active"><a href="{{ path('strava_connect_entry') }}">Connect</a></li>
+                    {% endif %}
                 </ul>
             </div>
         </div>

@@ -7,12 +7,12 @@ namespace App\Service\Strava;
 use App\Entity\StravaWeeklyPlan;
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\WeeklyStat;
 use App\Repository\StravaWeeklyPlanRepository;
 use App\Repository\StravaWeeklyStatRepository;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Exception;
-use LogicException;
 
 use function array_map;
 use function count;
@@ -21,7 +21,7 @@ use function round;
 use function sprintf;
 
 /**
- * Reads and writes the weekly mileage plans of the allowed athlete, and puts them next to the
+ * Reads and writes the weekly mileage plans of an athlete, and puts them next to the
  * actual (Strava) mileage of the same weeks.
  *
  * @phpstan-type WeekPlanView array{
@@ -33,13 +33,10 @@ use function sprintf;
  */
 class WeeklyPlanManager
 {
-    private const float METERS_PER_MILE = 1609.34;
-
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly StravaWeeklyPlanRepository $planRepository,
         private readonly StravaWeeklyStatRepository $statRepository,
-        private readonly AthleteGuard $athleteGuard,
     ) {
     }
 
@@ -80,21 +77,19 @@ class WeeklyPlanManager
      *
      * @return list<WeekPlanView>
      */
-    public function getWeeks(DateTimeImmutable $from, int $weeks): array
+    public function getWeeks(int $athleteId, DateTimeImmutable $from, int $weeks): array
     {
-        $athleteId  = $this->athleteGuard->getAllowedAthleteId();
         $weekStarts = [];
         for ($i = 0; $i < $weeks; $i++) {
             $weekStarts[] = $from->modify(sprintf('+%d weeks', $i));
         }
 
-        // Without an allowed athlete there is nothing to read: every week is empty.
-        $plans = $athleteId === null ? [] : $this->planRepository->findBetween(
+        $plans = $this->planRepository->findBetween(
             $athleteId,
             $from,
             $from->modify(sprintf('+%d weeks', $weeks - 1)),
         );
-        $stats = $athleteId === null ? [] : $this->statRepository->findByAthleteAndWeeks(
+        $stats = $this->statRepository->findByAthleteAndWeeks(
             $athleteId,
             array_map(static fn (DateTimeImmutable $week): string => $week->format('Y-m-d'), $weekStarts),
         );
@@ -117,12 +112,12 @@ class WeeklyPlanManager
      *
      * @throws InvalidPlan
      */
-    public function save(DateTimeImmutable $weekStart, array $days, string|null $notes): array
+    public function save(int $athleteId, DateTimeImmutable $weekStart, array $days, string|null $notes): array
     {
-        $this->apply($weekStart, $days, $notes);
+        $this->apply($athleteId, $weekStart, $days, $notes);
         $this->entityManager->flush();
 
-        return $this->getWeeks($weekStart, 1)[0];
+        return $this->getWeeks($athleteId, $weekStart, 1)[0];
     }
 
     /**
@@ -135,10 +130,10 @@ class WeeklyPlanManager
      *
      * @throws InvalidPlan
      */
-    public function saveMany(array $plans): int
+    public function saveMany(int $athleteId, array $plans): int
     {
         foreach ($plans as $weekStart => $plan) {
-            $this->apply(new DateTimeImmutable((string) $weekStart), $plan['days'], $plan['notes']);
+            $this->apply($athleteId, new DateTimeImmutable((string) $weekStart), $plan['days'], $plan['notes']);
         }
 
         $this->entityManager->flush();
@@ -153,11 +148,9 @@ class WeeklyPlanManager
      *
      * @throws InvalidPlan
      */
-    private function apply(DateTimeImmutable $weekStart, array $days, string|null $notes): void
+    private function apply(int $athleteId, DateTimeImmutable $weekStart, array $days, string|null $notes): void
     {
-        $athleteId = $this->athleteGuard->getAllowedAthleteId()
-            ?? throw new LogicException('Plans can only be saved for an allowed athlete.');
-        $plan      = $this->planRepository->findOneByAthleteAndWeek($athleteId, $weekStart);
+        $plan = $this->planRepository->findOneByAthleteAndWeek($athleteId, $weekStart);
 
         if (! $plan instanceof StravaWeeklyPlan) {
             $plan = new StravaWeeklyPlan($athleteId, $weekStart);
@@ -186,7 +179,7 @@ class WeeklyPlanManager
             'notes' => $plan?->getNotes(),
             'actual' => $stat === null ? null : [
                 'totalMiles' => $stat->getTotalMiles(),
-                'fiveWeekAverage' => round($stat->getFiveWeekAverage() / self::METERS_PER_MILE, 1),
+                'fiveWeekAverage' => round($stat->getFiveWeekAverage() / WeeklyStat::METERS_PER_MILE, 1),
             ],
         ];
     }

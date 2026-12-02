@@ -124,7 +124,7 @@ class StravaWeeklyStat
 
     public function getTotalMiles(): float
     {
-        return round($this->totalDistance / 1609.34, 1);
+        return round($this->totalDistance / WeeklyStat::METERS_PER_MILE, 1);
     }
 
     public function getFiveWeekAverage(): float

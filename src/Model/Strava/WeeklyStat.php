@@ -26,6 +26,9 @@ use function sprintf;
  */
 class WeeklyStat implements IteratorAggregate
 {
+    /** Strava distances are in meters; the pages show miles. */
+    public const float METERS_PER_MILE = 1609.34;
+
     /** @var DailyStat[] $stats */
     private array $stats;
 
@@ -92,7 +95,7 @@ class WeeklyStat implements IteratorAggregate
      */
     public function getTotalMiles(): float
     {
-        return round($this->totalDistance / 1609.34, 1);
+        return round($this->totalDistance / self::METERS_PER_MILE, 1);
     }
 
     public function getFiveWeekAverage(): float

@@ -39,6 +39,8 @@ final class StravaDataProviderTest extends TestCase
 {
     private const int ALLOWED_ATHLETE_ID = 12345;
 
+    private const int OTHER_ALLOWED_ATHLETE_ID = 67890;
+
     private const int WEEK = 7 * 86400;
 
     private Session $session;
@@ -74,6 +76,7 @@ final class StravaDataProviderTest extends TestCase
         $this->session = new Session(new MockArraySessionStorage());
         $request       = new Request();
         $request->setSession($this->session);
+        $request->cookies->set($this->session->getName(), 'session-id');
         $requestStack = new RequestStack();
         $requestStack->push($request);
 
@@ -88,7 +91,7 @@ final class StravaDataProviderTest extends TestCase
         $this->provider = new StravaDataProvider(
             $requestStack,
             $this->clientProvider,
-            new AthleteGuard((string) self::ALLOWED_ATHLETE_ID),
+            new AthleteGuard(self::ALLOWED_ATHLETE_ID . ',' . self::OTHER_ALLOWED_ATHLETE_ID),
             $this->recorder,
             $this->repository,
             $this->tokenManager,
@@ -127,30 +130,33 @@ final class StravaDataProviderTest extends TestCase
         self::assertSame(1, $stats[0]->getActivityCount());
     }
 
-    public function testStoredStatsAreVisibleWithoutAStravaConnection(): void
+    public function testStoredStatsAreTheConnectedAthletesOwn(): void
     {
-        // Anyone can view the stats page: no session, no token, no Strava call.
+        $this->session->set(AthleteGuard::SESSION_KEY, self::OTHER_ALLOWED_ATHLETE_ID);
         $this->repository
             ->expects($this->once())
             ->method('findLatestForAthlete')
-            ->with(self::ALLOWED_ATHLETE_ID, 20)
+            ->with(self::OTHER_ALLOWED_ATHLETE_ID, 20)
             ->willReturn([$this->storedWeek($this->mondayThisWeek, 5000.0)]);
-        $this->tokenManager->expects($this->never())->method('getValidToken');
-        $this->clientProvider->expects($this->never())->method('getAPIClient');
 
-        $stats = $this->provider->getStoredWeeklyStats(20);
+        self::assertCount(1, $this->provider->getStoredWeeklyStats(20));
+    }
 
-        self::assertCount(1, $stats);
-        self::assertSame(5000.0, $stats[0]->getTotalDistance());
+    public function testStoredStatsArePrivate(): void
+    {
+        // Not connected: nothing is read.
+        $this->repository->expects($this->never())->method('findLatestForAthlete');
+
+        $this->assertThrowsAccessTokenMissing(fn () => $this->provider->getStoredWeeklyStats(20));
         self::assertSame([], $this->session->all());
     }
 
     public function testStoredStatsLeaveAnotherAthletesSessionAlone(): void
     {
         $this->session->set(AthleteGuard::SESSION_KEY, '99999');
-        $this->repository->method('findLatestForAthlete')->with(self::ALLOWED_ATHLETE_ID, 20)->willReturn([]);
+        $this->repository->expects($this->never())->method('findLatestForAthlete');
 
-        self::assertSame([], $this->provider->getStoredWeeklyStats(20));
+        $this->assertThrowsAccessTokenMissing(fn () => $this->provider->getStoredWeeklyStats(20));
         self::assertSame('99999', $this->session->get(AthleteGuard::SESSION_KEY));
     }
 
@@ -210,10 +216,9 @@ final class StravaDataProviderTest extends TestCase
         return $cases;
     }
 
-    public function testWithoutAnAllowedAthleteThereAreNoStatsAndNothingIsRefreshed(): void
+    public function testWithoutAnAllowedAthleteThereAreNoStats(): void
     {
         $this->repository->expects($this->never())->method('findLatestForAthlete');
-        $this->tokenManager->expects($this->never())->method('getValidToken');
 
         $provider = new StravaDataProvider(
             new RequestStack(),
@@ -224,8 +229,7 @@ final class StravaDataProviderTest extends TestCase
             $this->tokenManager,
         );
 
-        self::assertSame([], $provider->getStoredWeeklyStats(20));
-        $this->assertThrowsAccessTokenMissing(static fn () => $provider->refreshLatestStats());
+        $this->assertThrowsAccessTokenMissing(static fn () => $provider->getStoredWeeklyStats(20));
     }
 
     public function testRecalculateStoredStatsRecalculatesFromTheStoredActivitiesWithoutCallingStrava(): void
@@ -254,7 +258,7 @@ final class StravaDataProviderTest extends TestCase
                 $recorded = $stats;
             });
 
-        $stats = $this->provider->recalculateStoredStats();
+        $stats = $this->provider->recalculateStoredStats(self::ALLOWED_ATHLETE_ID);
 
         self::assertCount(2, $recorded);
         self::assertSame(10000.0, $recorded[0]->getTotalDistance()); // 35000 / 3.5
@@ -262,23 +266,6 @@ final class StravaDataProviderTest extends TestCase
         self::assertSame(5000.0, $recorded[1]->getFiveWeekAverage()); // (10000 + 0) / 2
         // Newest first.
         self::assertSame('2026-11-16', $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
-    }
-
-    public function testRecalculateStoredStatsNeedsAnAllowedAthlete(): void
-    {
-        $this->repository->expects($this->never())->method('findAllForAthlete');
-        $this->recorder->expects($this->never())->method('record');
-
-        $provider = new StravaDataProvider(
-            new RequestStack(),
-            $this->clientProvider,
-            new AthleteGuard(''),
-            $this->recorder,
-            $this->repository,
-            $this->tokenManager,
-        );
-
-        $this->assertThrowsAccessTokenMissing(static fn () => $provider->recalculateStoredStats());
     }
 
     public function testRefreshOnlyFetchesFromTheLatestStoredWeek(): void
@@ -340,6 +327,20 @@ final class StravaDataProviderTest extends TestCase
         self::assertEqualsWithDelta(8800.0, $stats[0]->getFiveWeekAverage(), 0.001); // (3 * 10000 + 8000 + 6000) / 5
 
         self::assertSame($stats, $stored);
+    }
+
+    public function testResetIsForTheConnectedAthleteNotTheFirstInTheList(): void
+    {
+        $this->session->set(AthleteGuard::SESSION_KEY, self::OTHER_ALLOWED_ATHLETE_ID);
+        $this->tokenManager
+            ->expects($this->once())
+            ->method('getValidToken')
+            ->with(self::OTHER_ALLOWED_ATHLETE_ID)
+            ->willReturn($this->validToken());
+        $this->stubActivities([]);
+        $this->recorder->expects($this->once())->method('replaceAll')->with(self::OTHER_ALLOWED_ATHLETE_ID, []);
+
+        self::assertSame([], $this->provider->reset());
     }
 
     public function testRefreshWhenThisWeekIsStoredOnlyRefreshesThisWeek(): void
@@ -551,7 +552,7 @@ final class StravaDataProviderTest extends TestCase
             ->method('record')
             ->with(self::ALLOWED_ATHLETE_ID, $this->countOf(1));
 
-        $stats = $this->provider->refreshLatestStats();
+        $stats = $this->provider->refreshLatestStats(self::ALLOWED_ATHLETE_ID);
 
         self::assertCount(1, $stats);
         self::assertSame(5000.0, $stats[0]->getTotalDistance());
@@ -566,7 +567,7 @@ final class StravaDataProviderTest extends TestCase
 
         $this->expectException(AccessTokenMissing::class);
 
-        $this->provider->refreshLatestStats();
+        $this->provider->refreshLatestStats(self::ALLOWED_ATHLETE_ID);
     }
 
     public function testConfirmConnectionForAllowedAthlete(): void

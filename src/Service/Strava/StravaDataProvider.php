@@ -57,16 +57,20 @@ class StravaDataProvider
     }
 
     /**
-     * Returns the newest $limit stored weeks of the allowed athlete (newest first), read from the
-     * database only. Never calls Strava, and needs no Strava connection: the stats page is public.
+     * Returns the newest $limit stored weeks of the connected athlete (newest first), read from the
+     * database only. Never calls Strava.
      *
      * @return array<int, WeeklyStat>
+     *
+     * @throws AccessTokenMissing When not connected (e.g. the session ran out while the page was open):
+     *                            the stats are private.
      */
     public function getStoredWeeklyStats(int $limit): array
     {
-        $athleteId = $this->athleteGuard->getAllowedAthleteId();
+        $request   = $this->requestStack->getCurrentRequest();
+        $athleteId = $request === null ? null : $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
         if ($athleteId === null) {
-            return [];
+            throw new AccessTokenMissing();
         }
 
         return array_map(
@@ -76,7 +80,7 @@ class StravaDataProvider
     }
 
     /**
-     * Refresh button: refreshes the latest week(s) from Strava, for the allowed athlete's session.
+     * Refresh button: refreshes the latest week(s) from Strava, for the connected athlete.
      *
      * @return array<int, WeeklyStat> the refreshed weeks, newest first
      *
@@ -106,40 +110,28 @@ class StravaDataProvider
     }
 
     /**
-     * Refreshes the latest week(s) without a browser session, for the app:strava:refresh-stats
-     * command. Uses the token stored in the database for the allowed athlete (STRAVA_ATHLETE_ID).
+     * Refreshes the latest week(s) of an athlete without a browser session, for the
+     * app:strava:refresh-stats command. Uses the athlete's token stored in the database.
      *
      * @return array<int, WeeklyStat> the refreshed weeks, newest first
      *
-     * @throws AccessTokenMissing When no athlete is allowed or no token is stored (connect at /strava first).
+     * @throws AccessTokenMissing When no token is stored (the athlete has to connect at /strava first).
      * @throws IdentityProviderException
      */
-    public function refreshLatestStats(): array
+    public function refreshLatestStats(int $athleteId): array
     {
-        $athleteId = $this->athleteGuard->getAllowedAthleteId();
-        if ($athleteId === null) {
-            throw new AccessTokenMissing();
-        }
-
         return $this->refreshLatestWeeks($athleteId, $this->tokenManager->getValidToken($athleteId));
     }
 
     /**
-     * Recalculates the stored weeks of the allowed athlete from their stored activities, e.g. after a
+     * Recalculates the stored weeks of an athlete from their stored activities, e.g. after a
      * change of SportType::relativeDistance(), for the app:strava:recalculate-stats command. Never
      * calls Strava.
      *
      * @return array<int, WeeklyStat> all stored weeks, newest first
-     *
-     * @throws AccessTokenMissing When no athlete is allowed.
      */
-    public function recalculateStoredStats(): array
+    public function recalculateStoredStats(int $athleteId): array
     {
-        $athleteId = $this->athleteGuard->getAllowedAthleteId();
-        if ($athleteId === null) {
-            throw new AccessTokenMissing();
-        }
-
         // Every week from the first activity is stored (also the weeks without), so the 5-week
         // averages can be calculated from these alone.
         $weeklyStats = array_map(
@@ -350,7 +342,7 @@ class StravaDataProvider
     }
 
     /**
-     * Checks the session belongs to the allowed, connected athlete, without calling Strava, and
+     * Checks the session belongs to an allowed, connected athlete, without calling Strava, and
      * returns that athlete's ID.
      *
      * @throws AccessTokenMissing
@@ -358,10 +350,10 @@ class StravaDataProvider
     private function getConnectedAthleteId(): int
     {
         $session   = $this->getSession();
-        $athleteId = $this->athleteGuard->getAllowedAthleteId();
+        $athleteId = $this->athleteGuard->getConnectedAthleteId($session);
 
-        // Only the configured athlete (STRAVA_ATHLETE_ID) may use the integration.
-        if ($athleteId === null || ! $this->athleteGuard->isConnected($session)) {
+        // Only the athletes of STRAVA_ATHLETE_IDS may use the integration.
+        if ($athleteId === null) {
             $this->athleteGuard->disconnect($session);
 
             throw new AccessTokenMissing();

@@ -81,7 +81,7 @@ const useLatestState = (initial) => {
 };
 
 /** Day cell: relative miles and the icons of the planned sports (on phones: "*" for several sports). */
-const DayCellRenderer = ({ value, compact, editable }) => {
+const DayCellRenderer = ({ value, compact }) => {
     const miles = relativeMiles(value);
     if (miles <= 0) {
         return null;
@@ -100,7 +100,7 @@ const DayCellRenderer = ({ value, compact, editable }) => {
                     ))}
                 </span>
             )}
-            {editable && <span className="strava-plan-fill" />}
+            <span className="strava-plan-fill" />
         </>
     );
 };
@@ -194,7 +194,11 @@ const DayEditor = ({ value, onValueChange, stopEditing, colDef, data, compact })
     );
 };
 
-export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initialCurrentWeek = null }) {
+// Tapping the notes (or Enter on them) shows them in full. On phones (no Notes column) tapping the week
+// selects it, and its bar shows the notes.
+const opensNotes = (colDef, data) => Boolean(data.notes) && colDef.field === 'notes';
+
+export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek = null }) {
     const importInput = useRef(null);
     const gridRef = useRef(null);
     const saveQueue = useRef({});
@@ -203,7 +207,6 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     const [currentWeek, setCurrentWeek] = useState(initialCurrentWeek);
     // Changed to reload the weeks of the chart.
     const [chartVersion, setChartVersion] = useState(0);
-    const [editable, setEditable] = useState(false);
     // What was copied last: { week } or { cell, sports } (a day).
     const [copied, setCopied, copiedRef] = useLatestState(null);
     const [selectedCells, setSelectedCells, selectedCellsRef] = useLatestState([]);
@@ -237,7 +240,6 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             .then((body) => {
                 setWeeks(() => body.weeks.map(normalizeWeek));
                 setCurrentWeek(body.currentWeek);
-                setEditable(body.editable);
             })
             .catch((e) => setError(e.message))
             .finally(() => setLoading(false));
@@ -410,18 +412,17 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             field: 'weekStart',
             pinned: 'left',
             width: compact ? 52 : 85,
-            cellClass: compact ? 'has-text-weight-bold px-1' : 'has-text-weight-bold',
+            cellClass: compact ? 'has-text-weight-bold px-1 is-clickable' : 'has-text-weight-bold is-clickable',
             headerClass: compact ? 'px-1' : undefined,
             cellRenderer: WeekCellRenderer,
             cellRendererParams: { compact },
-            cellClassRules: { 'is-clickable': ({ data }) => editable || (compact && Boolean(data.notes)) },
         },
         ...DAYS.map((day) => ({
             headerName: day,
             colId: day,
             minWidth: compact ? 28 : 65,
             flex: 1,
-            editable,
+            editable: true,
             cellClass: compact ? 'is-flex is-align-items-center px-1' : 'is-flex is-align-items-center',
             headerClass: compact ? 'px-1' : undefined,
             valueGetter: ({ data }) => data.days[day] ?? {},
@@ -429,7 +430,6 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             cellRenderer: DayCellRenderer,
             cellRendererParams: {
                 compact,
-                editable,
                 // Dragging the corner of a day or selecting days doesn't open the popup.
                 suppressMouseEventHandling: ({ event }) => isFillHandle(event) || isSelectClick(event),
             },
@@ -491,7 +491,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             tooltipField: 'notes',
             cellClassRules: { 'is-clickable': ({ value }) => Boolean(value) },
         }]),
-    ], [editable, compact, touch]);
+    ], [compact, touch]);
 
     const rowClassRules = useMemo(() => ({ 'strava-plan-current-week': ({ data }) => data.weekStart === currentWeek }), [currentWeek]);
 
@@ -540,18 +540,13 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             : [...current, cell]));
     };
 
-    // Tapping the notes (or Enter on them) shows them in full; on phones (no Notes column) tapping the week,
-    // without editing (else it selects the week, and its bar shows the notes).
-    const opensNotes = (colDef, data) => Boolean(data.notes)
-        && (colDef.field === 'notes' || (compact && !editable && colDef.field === 'weekStart'));
-
     // Tapping a week adds it to / removes it from the selection; tapping a day edits it.
     const onCellClicked = ({ colDef, data, event, api: grid }) => {
         if (opensNotes(colDef, data)) {
             setNotesWeek(data);
             return;
         }
-        if (!editable || isFillHandle(event)) {
+        if (isFillHandle(event)) {
             return;
         }
         const { weekStart } = data;
@@ -598,7 +593,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             setNotesWeek(data);
             return;
         }
-        if (!editable || grid.getEditingCells().length > 0) {
+        if (grid.getEditingCells().length > 0) {
             return;
         }
         if (event.key === 'Escape') {
@@ -759,13 +754,10 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                 {error && <div className="notification is-danger is-light py-2">{error}</div>}
                 <div className="is-flex is-align-items-center is-justify-content-space-between mb-3">
                     <span className="is-size-7 has-text-grey">
-                        {notice ?? (editable
-                            ? (compact
-                                ? 'Tap a day to plan it, or a week to copy and paste it.'
-                                : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')
-                            : 'Relative miles: bike ÷3.5, swim ×4, tennis ×2.')}
+                        {notice ?? (compact
+                            ? 'Tap a day to plan it, or a week to copy and paste it.'
+                            : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')}
                     </span>
-                    {!editable && <a href={connectUrl} className="button is-small mb-0 ml-2">Connect to edit</a>}
                 </div>
                 <div className="has-text-centered pb-3">
                     <button type="button" className="button is-small" onClick={() => loadMore('later')} disabled={loading}>
@@ -843,30 +835,26 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                         <span className="icon"><i className="fas fa-file-arrow-down" /></span>
                         <span>Export</span>
                     </a>
-                    {editable && (
-                        <>
-                            <button
-                                type="button"
-                                className="button is-small mb-0"
-                                title="Upload a CSV (e.g. the export, edited in a spreadsheet)"
-                                onClick={() => importInput.current.click()}
-                                disabled={loading}
-                            >
-                                <span className="icon"><i className="fas fa-file-arrow-up" /></span>
-                                <span>Import</span>
-                            </button>
-                            <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
-                            <a
-                                className="button is-small mb-0"
-                                href={`${apiUrl}/example.csv`}
-                                title="Download a two-week example CSV to fill in and import"
-                                download
-                            >
-                                <span className="icon"><i className="fas fa-file-csv" /></span>
-                                <span>Example import</span>
-                            </a>
-                        </>
-                    )}
+                    <button
+                        type="button"
+                        className="button is-small mb-0"
+                        title="Upload a CSV (e.g. the export, edited in a spreadsheet)"
+                        onClick={() => importInput.current.click()}
+                        disabled={loading}
+                    >
+                        <span className="icon"><i className="fas fa-file-arrow-up" /></span>
+                        <span>Import</span>
+                    </button>
+                    <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
+                    <a
+                        className="button is-small mb-0"
+                        href={`${apiUrl}/example.csv`}
+                        title="Download a two-week example CSV to fill in and import"
+                        download
+                    >
+                        <span className="icon"><i className="fas fa-file-csv" /></span>
+                        <span>Example import</span>
+                    </a>
                 </div>
                 {notesWeek && (
                     <dialog

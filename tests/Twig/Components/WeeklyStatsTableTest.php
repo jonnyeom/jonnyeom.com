@@ -81,6 +81,19 @@ final class WeeklyStatsTableTest extends KernelTestCase
         $this->assertStringNotContainsString('is-danger', $rendered);
     }
 
+    public function testNotConnectedAsksToConnectInsteadOfShowingNoData(): void
+    {
+        // E.g. the session ran out while the page was open, then "Load more".
+        $this->stravaDataProvider
+            ->method('getStoredWeeklyStats')
+            ->willThrowException(new AccessTokenMissing());
+
+        $rendered = (string) $this->createLiveComponent('WeeklyStatsTable')->render();
+
+        $this->assertStringContainsString('Please connect to Strava', $rendered);
+        $this->assertStringNotContainsString('No stored data yet', $rendered);
+    }
+
     public function testFewerStoredWeeksThanRequestedShowsHint(): void
     {
         $this->stravaDataProvider
