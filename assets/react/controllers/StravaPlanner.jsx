@@ -123,7 +123,10 @@ const dayTooltip = ({ value }) => {
     return planned.length ? planned.map((sport) => `${sport.type}: ${value[sport.type]} mi`).join('\n') : undefined;
 };
 
-/** Week cell: the week; on phones a dot for its notes (their column is hidden). */
+/**
+ * Week cell: the week; on phones a dot for its notes (their column is hidden; without editing, tapping the
+ * week shows them).
+ */
 const WeekCellRenderer = ({ data, compact }) => (
     <span>{weekLabel(data.weekStart)}{compact && data.notes && <span className="has-text-grey"> •</span>}</span>
 );
@@ -406,7 +409,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerClass: compact ? 'px-1' : undefined,
             cellRenderer: WeekCellRenderer,
             cellRendererParams: { compact },
-            cellStyle: editable ? { cursor: 'pointer' } : undefined,
+            cellStyle: ({ data }) => (editable || (compact && data.notes) ? { cursor: 'pointer' } : undefined),
         },
         ...DAYS.map((day) => ({
             headerName: day,
@@ -534,7 +537,10 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
 
     // Tapping a week adds it to / removes it from the selection; tapping a day edits it.
     const onCellClicked = ({ colDef, data, event, api: grid }) => {
-        if (colDef.field === 'notes' && data.notes) {
+        // Tapping the notes shows them in full; on phones (no Notes column) tapping the week, without
+        // editing (else it selects the week, and its bar shows the notes).
+        const notesTapped = colDef.field === 'notes' || (compact && !editable && colDef.field === 'weekStart');
+        if (notesTapped && data.notes) {
             setNotesWeek(data);
             return;
         }

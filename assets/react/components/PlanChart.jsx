@@ -11,7 +11,7 @@ import {
     Tooltip,
 } from 'chart.js';
 import React, { useEffect, useRef } from 'react';
-import { round1, weekLabel, weekTotal } from '../plan.js';
+import { noteLines, round1, weekLabel, weekTotal } from '../plan.js';
 import useMediaQuery from './useMediaQuery.js';
 
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip);
@@ -139,6 +139,9 @@ export default function PlanChart({ weeks, currentWeek }) {
                 },
             ],
         };
+        // Below the miles: the week's notes (on phones the only place they show without editing).
+        chart.options.plugins.tooltip.callbacks.footer = (items) => noteLines(weeks[items[0]?.dataIndex]?.notes);
+        chart.options.plugins.tooltip.footerFont = { weight: 'normal' };
         // The current week's label is bold.
         const currentIndex = weeks.findIndex((week) => week.weekStart === currentWeek);
         chart.options.scales.x.ticks.font = (context) => ({ weight: context.index === currentIndex ? 'bold' : 'normal' });

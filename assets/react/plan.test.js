@@ -6,6 +6,7 @@ import {
     chartWeeks,
     weekAverages,
     hasPlan,
+    noteLines,
     normalizeWeek,
     relativeMiles,
     round1,
@@ -202,5 +203,26 @@ describe('weekAverages', () => {
 
         expect(averages.get('2026-11-16').actualAverage).toBe(4.2);
         expect(averages.get('2026-11-23').actualAverage).toBeNull();
+    });
+});
+
+describe('noteLines', () => {
+    it('wraps the notes in lines of up to 36 characters', () => {
+        expect(noteLines('Long run Saturday, then an easy recovery week after the race')).toEqual([
+            'Long run Saturday, then an easy',
+            'recovery week after the race',
+        ]);
+    });
+
+    it('cuts them off after 5 lines', () => {
+        const lines = noteLines(Array.from({ length: 40 }, () => 'easy').join(' '));
+
+        expect(lines).toHaveLength(5);
+        expect(lines[4]).toMatch(/…$/);
+    });
+
+    it('has no lines without notes', () => {
+        expect(noteLines(null)).toEqual([]);
+        expect(noteLines('  ')).toEqual([]);
     });
 });

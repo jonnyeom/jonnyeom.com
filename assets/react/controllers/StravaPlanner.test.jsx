@@ -238,6 +238,21 @@ describe('StravaPlanner', () => {
             await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         });
 
+        it('shows them on phones when the week is tapped, without editing', async () => {
+            const matchMedia = window.matchMedia;
+            window.matchMedia = (media) => ({ ...matchMedia(media), matches: media !== '(prefers-color-scheme: dark)' });
+            try {
+                withNotes('Easy week');
+                await renderPlanner();
+
+                fireEvent.click(weekCell('2026-11-23'));
+                const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+                expect(dialog).toHaveTextContent('Easy week');
+            } finally {
+                window.matchMedia = matchMedia;
+            }
+        });
+
         it('opens nothing for a week without notes', async () => {
             withNotes('Easy week');
             await renderPlanner();

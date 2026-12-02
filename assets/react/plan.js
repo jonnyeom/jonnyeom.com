@@ -120,3 +120,21 @@ export const chartWeeks = (loaded, latest, currentWeek) => {
         .filter((week) => week.weekStart >= first && week.weekStart <= last)
         .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
 };
+
+// The notes in the tooltip: lines of up to 36 characters, at most 5 (the tooltip stays in the chart).
+const NOTE_LINE = 36;
+const NOTE_LINES = 5;
+
+/** The week's notes as tooltip lines, cut off with "…" after NOTE_LINES lines. */
+export const noteLines = (notes) => {
+    const lines = [];
+    for (const word of (notes ?? '').split(/\s+/).filter(Boolean)) {
+        const last = lines.length - 1;
+        if (last >= 0 && lines[last].length + 1 + word.length <= NOTE_LINE) {
+            lines[last] += ` ${word}`;
+        } else {
+            lines.push(word);
+        }
+    }
+    return lines.length > NOTE_LINES ? [...lines.slice(0, NOTE_LINES - 1), `${lines[NOTE_LINES - 1]}…`] : lines;
+};
