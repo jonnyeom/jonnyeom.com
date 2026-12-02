@@ -6,8 +6,6 @@ jonnyeom.db
 
 ### Node
 /test-results/
-/.pnp
-.pnp.js
 
 ###> symfony/framework-bundle ###
 /.env.local

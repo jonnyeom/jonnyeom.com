@@ -25,7 +25,7 @@
     "minimumReleaseAge": "7 days",
     "packageRules": [
         {
-            "description": "Don't bump the php constraint in composer.json; we manage that ourselves",
+            "description": "Don't bump PHP (the composer.json constraint or the docker/Dockerfile php image); we manage that ourselves",
             "matchPackageNames": [
                 "php"
             ],
@@ -91,6 +91,24 @@
             "matchPackageNames": [
                 "node"
             ]
+        },
+        {
+            "description": "Node majors are done by hand: the docker image would otherwise get non-LTS majors that engines.node never does",
+            "matchPackageNames": [
+                "node"
+            ],
+            "matchUpdateTypes": [
+                "major"
+            ],
+            "enabled": false
+        },
+        {
+            "description": "Docker image digest updates are rebuilds of the same tag; CI's Docker build checks them before branch automerge",
+            "matchUpdateTypes": [
+                "digest",
+                "pinDigest"
+            ],
+            "automerge": true
         },
         {
             "description": "The npm @symfony/ux-* packages must match the composer symfony/ux-* versions, so update them together. Flex's package.json sync is off (composer.json), so a new UX package needs a manual pnpm add and an assets/controllers.json entry",
