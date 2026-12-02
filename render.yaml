@@ -10,6 +10,8 @@ services:
         fromDatabase:
           name: jonnyeom-db
           property: connectionString
+      - key: DEFAULT_URI
+        value: https://www.jonnyeom.com
 
 databases:
   - name: jonnyeom-db
