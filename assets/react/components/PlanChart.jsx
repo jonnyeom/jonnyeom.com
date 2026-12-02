@@ -28,6 +28,10 @@ Tooltip.positioners.top = function top(items) {
     return { x: position.x, y: this.chart.chartArea.top, yAlign: 'top' };
 };
 
+// The miles axis goes up to at least this (further for a week with more), so its scale stays the same
+// while the chart pans and zooms.
+const Y_MAX = 60;
+
 // Zooming in no further than this many weeks.
 const MIN_VIEW_WEEKS = 4;
 
@@ -86,10 +90,10 @@ const BAR = {
  * (pinch, Ctrl + scroll or a trackpad's pinch, + and -) or panned (drag, arrow keys).
  *
  * Props: weeks (oldest first, from chartWeeks()), currentWeek, planLabel (of the planned miles, "Planned"
- * by default), onNearStart / onNearEnd (called when panned or zoomed to the first or last weeks, to load
- * more).
+ * by default), yMax (the miles axis goes up to at least this, Y_MAX by default), onNearStart / onNearEnd
+ * (called when panned or zoomed to the first or last weeks, to load more).
  */
-export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', onNearStart, onNearEnd }) {
+export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', yMax = Y_MAX, onNearStart, onNearEnd }) {
     const canvasRef = useRef(null);
     const chartRef = useRef(null);
     // The weeks shown last: a zoomed view stays on its weeks when weeks are added or removed before them.
@@ -216,6 +220,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', o
         const currentIndex = weeks.findIndex((week) => week.weekStart === currentWeek);
         chart.options.scales.x.ticks.font = (context) => ({ weight: context.tick?.value === currentIndex ? 'bold' : 'normal' });
         chart.options.plugins.zoom.limits.x.max = Math.max(weeks.length - 1, 0);
+        chart.options.scales.y.suggestedMax = yMax;
 
         // The view: viewWeeks weeks around the current one, again for each change of the weeks (e.g. older
         // stats loaded), until zoomed or panned. Then on the same weeks, also when weeks are added or
@@ -235,7 +240,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', o
                 chart.zoomScale('x', { min: x.min + now - anchor, max: x.max + now - anchor }, 'none');
             }
         }
-    }, [weeks, currentWeek, averageColors, planLabel, viewWeeks]);
+    }, [weeks, currentWeek, averageColors, planLabel, viewWeeks, yMax]);
 
     // Back to viewWeeks weeks around the current one (the zoom's own reset goes back to the view it was
     // first zoomed from, which may be of other weeks since).
