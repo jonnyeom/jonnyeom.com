@@ -7,6 +7,7 @@ namespace App\Service\Strava;
 use App\Entity\StravaWeeklyPlan;
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\WeeklyStat;
 use App\Repository\StravaWeeklyPlanRepository;
 use App\Repository\StravaWeeklyStatRepository;
 use DateTimeImmutable;
@@ -32,8 +33,6 @@ use function sprintf;
  */
 class WeeklyPlanManager
 {
-    private const float METERS_PER_MILE = 1609.34;
-
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly StravaWeeklyPlanRepository $planRepository,
@@ -180,7 +179,7 @@ class WeeklyPlanManager
             'notes' => $plan?->getNotes(),
             'actual' => $stat === null ? null : [
                 'totalMiles' => $stat->getTotalMiles(),
-                'fiveWeekAverage' => round($stat->getFiveWeekAverage() / self::METERS_PER_MILE, 1),
+                'fiveWeekAverage' => round($stat->getFiveWeekAverage() / WeeklyStat::METERS_PER_MILE, 1),
             ],
         ];
     }

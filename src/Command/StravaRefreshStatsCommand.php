@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Command;
 
 use App\Exception\Strava\AccessTokenMissing;
+use App\Model\Strava\WeeklyStat;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
@@ -82,7 +83,7 @@ final class StravaRefreshStatsCommand extends Command
                 count($weeklyStats),
                 $athleteId,
                 $weeklyStats[0]->getTotalMiles(),
-                round($weeklyStats[0]->getFiveWeekAverage() / 1609.34, 1),
+                round($weeklyStats[0]->getFiveWeekAverage() / WeeklyStat::METERS_PER_MILE, 1),
             ));
         }
 
