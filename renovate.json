@@ -16,6 +16,7 @@
     },
     "timezone": "America/New_York",
     "rangeStrategy": "bump",
+    "platformAutomerge": false,
     "automergeType": "branch",
     "minimumReleaseAge": "7 days",
     "packageRules": [
@@ -77,6 +78,15 @@
             "allowedVersions": "<8.2.0",
             "matchPackageNames": [
                 "symfony/{/,}**"
+            ]
+        },
+        {
+            "description": "The npm @symfony/ux-* packages must match the composer symfony/ux-* versions, so update them together",
+            "groupName": "symfony ux packages",
+            "groupSlug": "symfony-ux",
+            "matchPackageNames": [
+                "symfony/ux-*",
+                "@symfony/ux-*"
             ]
         }
     ]
