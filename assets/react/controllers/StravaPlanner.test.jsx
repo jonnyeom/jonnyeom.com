@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PlanChart from '../components/PlanChart.jsx';
@@ -98,6 +98,17 @@ const importFile = () => fireEvent.change(document.querySelector('input[type="fi
     target: { files: [{ name: 'plan.csv', text: () => Promise.resolve('csv') }] },
 });
 
+// Not editable, and 2026-11-23 has these notes.
+const withNotes = (notes) => {
+    mockApi({ editable: false });
+    const respond = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, options) => (url === '/api/strava/plans'
+        ? json({ currentWeek: '2026-11-23', editable: false, weeks: [WEEKS[0], { ...WEEKS[1], notes }, WEEKS[2]] })
+        : respond(url, options)));
+};
+
+const header = (colId) => document.querySelector(`.ag-header-cell[col-id="${colId}"]`);
+
 const renderPlanner = async () => {
     render(<StravaPlanner apiUrl="/api/strava/plans" connectUrl="/strava/connect/entry" />);
     await waitFor(() => expect(weekCell('2026-11-16')).not.toBeNull());
@@ -196,6 +207,63 @@ describe('StravaPlanner', () => {
             await waitFor(() => expect(chartWeeks()).toEqual(['2026-07-20', '2026-11-09', '2026-11-16']));
             expect(container.querySelector('.fa-spin')).toBeNull();
         });
+    });
+
+    describe('the notes', () => {
+        it('shows them in full when tapped, also without editing', async () => {
+            const notes = 'Long run Saturday.\nRecovery week after the race, keep it easy and short.';
+            withNotes(notes);
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            expect(dialog).toHaveProperty('open', true);
+            expect(dialog).toHaveTextContent('Recovery week after the race, keep it easy and short.');
+
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+
+        it('closes with a tap outside the box', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            fireEvent.click(within(dialog).getByText('Easy week'));
+            expect(dialog).toHaveProperty('open', true);
+
+            fireEvent.click(dialog);
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+
+        it('opens nothing for a week without notes', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-30', 'notes'));
+            await settle();
+
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+    });
+
+    it('heads the average 5 wk avg, on tablets 5 wk x̄', async () => {
+        mockApi();
+        await renderPlanner();
+        expect(header('average')).toHaveTextContent('5 wk avg');
+        cleanup();
+
+        const matchMedia = window.matchMedia;
+        window.matchMedia = (media) => ({ ...matchMedia(media), matches: media === '(max-width: 1023px)' });
+        try {
+            mockApi();
+            await renderPlanner();
+            expect(header('average')).toHaveTextContent('5 wk x̄');
+        } finally {
+            window.matchMedia = matchMedia;
+        }
     });
 
     it('plans a day in the popup and saves the week', async () => {

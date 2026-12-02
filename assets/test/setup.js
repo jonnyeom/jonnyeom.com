@@ -10,6 +10,15 @@ window.matchMedia = (media) => ({
     removeEventListener: () => {},
 });
 
+// jsdom has no modal dialogs: showModal() and close() only toggle `open` (close() fires `close`).
+HTMLDialogElement.prototype.showModal = function showModal() {
+    this.open = true;
+};
+HTMLDialogElement.prototype.close = function close() {
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+};
+
 afterEach(() => {
     cleanup();
 });

@@ -215,6 +215,11 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     const dark = useMediaQuery('(prefers-color-scheme: dark)');
     // Phones: all 7 days fit; totals go under the week, the other columns are hidden.
     const compact = useMediaQuery('(max-width: 768px)');
+    // Tablets and phones (Bulma's touch): shorter headers.
+    const touch = useMediaQuery('(max-width: 1023px)');
+    // The week whose notes are open (tapping its notes shows them in full).
+    const [notesWeek, setNotesWeek] = useState(null);
+    const notesDialog = useRef(null);
 
     // Half the default side padding of the cells (16px), for more room in the narrow columns below. Their
     // widths add up to at most 910px, so the grid fits its container (is-max-desktop) from a 1024px
@@ -447,7 +452,8 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerClass: compact ? 'px-1' : undefined,
         },
         ...(compact ? [] : [{
-            headerName: '5 wk avg',
+            headerName: touch ? '5 wk x̄' : '5 wk avg',
+            headerTooltip: '5-week average',
             colId: 'average',
             width: 80,
             valueGetter: ({ data }) => data.fiveWeekAverage,
@@ -468,9 +474,16 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                 'has-text-danger': ({ value }) => value !== null && value < 0,
             },
         },
-        // Edited from the week bar (select the week, Notes).
-        { headerName: 'Notes', field: 'notes', minWidth: 100, flex: 2, tooltipField: 'notes' }]),
-    ], [editable, compact]);
+        // Tapped: the notes in full. Edited from the week bar (select the week, Notes).
+        {
+            headerName: 'Notes',
+            field: 'notes',
+            minWidth: 100,
+            flex: 2,
+            tooltipField: 'notes',
+            cellStyle: ({ value }) => (value ? { cursor: 'pointer' } : undefined),
+        }]),
+    ], [editable, compact, touch]);
 
     const rowClassRules = useMemo(() => ({ 'strava-plan-current-week': ({ data }) => data.weekStart === currentWeek }), [currentWeek]);
 
@@ -521,6 +534,10 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
 
     // Tapping a week adds it to / removes it from the selection; tapping a day edits it.
     const onCellClicked = ({ colDef, data, event, api: grid }) => {
+        if (colDef.field === 'notes' && data.notes) {
+            setNotesWeek(data);
+            return;
+        }
         if (!editable || isFillHandle(event)) {
             return;
         }
@@ -637,6 +654,19 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             fillCells(fill.from, sports, cellsBetween(rows, fill.from, to));
         }
     };
+
+    // The notes open as a modal dialog over the page; Escape, Close or a tap outside the box closes it.
+    const notesOpen = notesWeek !== null;
+    useEffect(() => {
+        const dialog = notesDialog.current;
+        if (!notesOpen || !dialog) {
+            return undefined;
+        }
+        dialog.showModal();
+        const closeOutside = (event) => event.target === dialog && dialog.close();
+        dialog.addEventListener('click', closeOutside);
+        return () => dialog.removeEventListener('click', closeOutside);
+    }, [notesOpen]);
 
     // Escape cancels the drag, and so does losing the corner (when its day is cleared).
     const dragging = fill !== null;
@@ -795,7 +825,25 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                         </>
                     )}
                 </div>
-                {/* Room for the floating week bar, so it doesn't cover the last rows. */}
+                {notesWeek && (
+                <dialog
+                    ref={notesDialog}
+                    className="strava-plan-notes"
+                    aria-labelledby="strava-plan-notes-title"
+                    onClose={() => setNotesWeek(null)}
+                >
+                    <div className="box mb-0">
+                        <div className="is-flex is-justify-content-space-between is-align-items-start mb-2">
+                            <p id="strava-plan-notes-title" className="has-text-weight-semibold mb-0">
+                                Notes {weekLabel(notesWeek.weekStart)}
+                            </p>
+                            <button type="button" className="delete ml-3" aria-label="Close" onClick={() => notesDialog.current.close()} />
+                        </div>
+                        <p className="mb-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{notesWeek.notes}</p>
+                    </div>
+                </dialog>
+            )}
+            {/* Room for the floating week bar, so it doesn't cover the last rows. */}
                 {selection.length > 0 && <div style={{ height: '6rem' }} />}
             </div>
         </>
