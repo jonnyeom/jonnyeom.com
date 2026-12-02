@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PlanChart from '../components/PlanChart.jsx';
@@ -11,7 +11,7 @@ vi.mock('../components/PlanChart.jsx', () => ({ default: vi.fn(() => null) }));
 const week = (weekStart, days = [], notes = null, actual = null) => ({ weekStart, days, notes, actual });
 
 const WEEKS = [
-    week('2026-11-16', { Mon: { Run: 5 }, Sat: { Bike: 30 } }, null, { totalMiles: 14, fiveWeekAverage: 12 }),
+    week('2026-11-16', { Mon: { Run: 5 }, Sat: { Bike: 35 } }, null, { totalMiles: 14, fiveWeekAverage: 12 }),
     week('2026-11-23', { Wed: { Run: 4 } }),
     week('2026-11-30'),
 ];
@@ -89,14 +89,29 @@ const chartWeeks = () => PlanChart.mock.lastCall[0].weeks.map((w) => w.weekStart
 const byStart = () => Object.fromEntries(PlanChart.mock.lastCall[0].weeks.map((w) => [w.weekStart, w]));
 
 // Answers the requests for other weeks than the first ones.
-const mockEarlier = (response) => {
+// The chart's first weeks: 10 before the current one (2026-11-23) to 15 after, and 4 more before for the
+// averages.
+const CHART_URL = '/api/strava/plans?from=2026-08-17&weeks=30';
+
+const mockChart = (response) => {
     const respond = fetchMock.getMockImplementation();
-    fetchMock.mockImplementation((url, options) => (url.includes('?from=') ? response() : respond(url, options)));
+    fetchMock.mockImplementation((url, options) => (url === CHART_URL ? response() : respond(url, options)));
 };
 
 const importFile = () => fireEvent.change(document.querySelector('input[type="file"]'), {
     target: { files: [{ name: 'plan.csv', text: () => Promise.resolve('csv') }] },
 });
+
+// Not editable, and 2026-11-23 has these notes.
+const withNotes = (notes) => {
+    mockApi({ editable: false });
+    const respond = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, options) => (url === '/api/strava/plans'
+        ? json({ currentWeek: '2026-11-23', editable: false, weeks: [WEEKS[0], { ...WEEKS[1], notes }, WEEKS[2]] })
+        : respond(url, options)));
+};
+
+const header = (colId) => document.querySelector(`.ag-header-cell[col-id="${colId}"]`);
 
 const renderPlanner = async () => {
     render(<StravaPlanner apiUrl="/api/strava/plans" connectUrl="/strava/connect/entry" />);
@@ -114,48 +129,85 @@ describe('StravaPlanner', () => {
 
         const rows = [...document.querySelectorAll('.ag-pinned-left-cols-container .ag-row')];
         expect(rows.map((row) => row.getAttribute('row-id'))).toEqual(['2026-11-30', '2026-11-23', '2026-11-16']);
-        // 30 miles of biking count as 10 relative miles.
+        // 35 miles of biking count as 10 relative miles.
         expect(dayCell('2026-11-16', 'Sat')).toHaveTextContent('10');
         expect(fetchMock).toHaveBeenCalledWith('/api/strava/plans', expect.anything());
     });
 
     describe('the chart', () => {
-        // Before the table's weeks; 2026-07-20 is the first week of the chart (18 weeks before the
-        // current one), the 4 weeks before it only count for the planned average.
+        // Before the table's weeks.
         const LOADED = [
-            week('2026-06-22', { Mon: { Run: 10 } }),
+            week('2026-06-22', { Mon: { Run: 99 } }, null, { totalMiles: 10, fiveWeekAverage: 8 }),
             week('2026-07-20', { Mon: { Run: 5 } }),
-            week('2026-11-09', { Mon: { Run: 2 } }),
+            week('2026-11-09', { Mon: { Run: 2 } }, null, { totalMiles: 2, fiveWeekAverage: 9 }),
             week('2026-11-16', { Mon: { Run: 1 } }),
         ];
 
         it('shows the weeks around the current one, updated with the table', async () => {
-            // As the API returns them: every week of the range.
+            // As the API would return them, and more before (only for the averages).
             const plans = Object.fromEntries(LOADED.map((w) => [w.weekStart, w]));
             const range = Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i)).map((start) => plans[start] ?? week(start));
             mockApi();
-            mockEarlier(() => json({ weeks: range }));
+            mockChart(() => json({ weeks: range }));
             await renderPlanner();
 
-            await waitFor(() => expect(chartWeeks()).toHaveLength(45));
-            expect(chartWeeks()[0]).toBe('2026-07-20');
-            expect(chartWeeks()[44]).toBe('2027-05-24');
-            expect(fetchMock).toHaveBeenCalledWith('/api/strava/plans?from=2026-06-22&weeks=49', expect.anything());
+            // From 10 weeks before the current one; also the weeks without data.
+            await waitFor(() => expect(chartWeeks()[0]).toBe('2026-09-14'));
+            expect(chartWeeks().at(-1)).toBe('2027-05-24');
+            expect(fetchMock).toHaveBeenCalledWith(CHART_URL, expect.anything());
             // The table's 2026-11-16, not the one loaded for the chart.
             expect(byStart()['2026-11-16'].days).toEqual(WEEKS[0].days);
-            // Planned 5-week averages: (10 + 0 + 0 + 0 + 5) / 5; (0 + 0 + 0 + 2 + 15) / 5; none without plan.
-            expect(byStart()['2026-07-20'].plannedAverage).toBe(3);
+            // Planned 5-week averages, of the week's plan and the actual miles of the weeks done before it:
+            // (0 + 0 + 0 + 2 + 15) / 5; (0 + 0 + 2 + 14 + 4) / 5; none without plan.
             expect(byStart()['2026-11-16'].plannedAverage).toBe(3.4);
+            expect(byStart()['2026-11-23'].plannedAverage).toBe(4);
             expect(byStart()['2026-11-30'].plannedAverage).toBeNull();
 
-            // (2 + 15 + 4 + 6) / 5.
+            // The current week (in progress) counts its plan: (0 + 2 + 14 + 4 + 6) / 5.
             await planDay('2026-11-30', 'Mon', '6');
-            await waitFor(() => expect(byStart()['2026-11-30'].plannedAverage).toBe(5.4));
+            await waitFor(() => expect(byStart()['2026-11-30'].plannedAverage).toBe(5.2));
+
+            // The table: the actual average, else the planned one (grey); ± is its change from the week before.
+            expect(dayCell('2026-11-16', 'average')).toHaveTextContent('12');
+            expect(dayCell('2026-11-16', 'diff')).toHaveTextContent('+3'); // 12 - 9
+            expect(dayCell('2026-11-16', 'average')).not.toHaveClass('has-text-grey');
+            expect(dayCell('2026-11-23', 'average')).toHaveTextContent('4'); // (0 + 0 + 2 + 14 + 4) / 5
+            expect(dayCell('2026-11-23', 'average')).toHaveClass('has-text-grey');
+            expect(dayCell('2026-11-23', 'diff')).toHaveTextContent('-8');
+            expect(dayCell('2026-11-30', 'average')).toHaveTextContent('5.2');
+            expect(dayCell('2026-11-30', 'diff')).toHaveTextContent('+1.2');
+        });
+
+        it('shows the planned average of the current week, though it has stats', async () => {
+            // The current week, in progress: 1 mile run so far.
+            const weeks = [WEEKS[0], week('2026-11-23', { Wed: { Run: 4 } }, null, { totalMiles: 1, fiveWeekAverage: 3 }), WEEKS[2]];
+            const range = Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i)).map((start) => week(start));
+            fetchMock = vi.fn((url) => json(url === CHART_URL ? { weeks: range } : { currentWeek: '2026-11-23', editable: true, weeks }));
+            vi.stubGlobal('fetch', fetchMock);
+            await renderPlanner();
+
+            // (0 + 0 + 0 + 14 + 4) / 5, not the actual 3.
+            await waitFor(() => expect(dayCell('2026-11-23', 'average')).toHaveTextContent('3.6'));
+            expect(dayCell('2026-11-23', 'average')).toHaveClass('has-text-grey');
+            expect(dayCell('2026-11-23', 'diff')).toHaveTextContent('-8.4'); // 3.6 - 12
+        });
+
+        it('loads later weeks after the last one the chart shows, also when it is the table\'s', async () => {
+            // The chart's own weeks end at 2026-11-16; the table's (WEEKS) at 2026-11-30.
+            mockApi();
+            mockChart(() => json({ weeks: [week('2026-11-09'), week('2026-11-16')] }));
+            await renderPlanner();
+            await waitFor(() => expect(chartWeeks().at(-1)).toBe('2026-11-30'));
+
+            act(() => PlanChart.mock.lastCall[0].onNearEnd(25));
+
+            // From the week after its own, through 30 weeks after the table's last.
+            expect(fetchMock).toHaveBeenLastCalledWith('/api/strava/plans?from=2026-11-23&weeks=32', expect.anything());
         });
 
         it('shows the weeks of the table when the others cannot be loaded', async () => {
             mockApi();
-            mockEarlier(() => json({ error: 'offline' }, 500));
+            mockChart(() => json({ error: 'offline' }, 500));
             await renderPlanner();
             await settle();
 
@@ -165,12 +217,100 @@ describe('StravaPlanner', () => {
 
         it('loads at once with the current week of the page, without a spinner', async () => {
             mockApi();
-            fetchMock.mockImplementation((url) => (url.includes('?from=') ? json({ weeks: LOADED }) : new Promise(() => {})));
+            fetchMock.mockImplementation((url) => (url === CHART_URL ? json({ weeks: LOADED }) : new Promise(() => {})));
             const { container } = render(<StravaPlanner apiUrl="/api/strava/plans" connectUrl="/strava/connect/entry" currentWeek="2026-11-23" />);
 
-            await waitFor(() => expect(chartWeeks()).toEqual(['2026-07-20', '2026-11-09', '2026-11-16']));
+            // From 10 weeks before the current one.
+            await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-09', '2026-11-16']));
             expect(container.querySelector('.fa-spin')).toBeNull();
         });
+    });
+
+    describe('the notes', () => {
+        it('shows them in full when tapped, also without editing', async () => {
+            const notes = 'Long run Saturday.\nRecovery week after the race, keep it easy and short.';
+            withNotes(notes);
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            expect(dialog).toHaveProperty('open', true);
+            expect(dialog).toHaveTextContent('Recovery week after the race, keep it easy and short.');
+
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+
+        it('closes with a tap outside the box', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            fireEvent.click(within(dialog).getByText('Easy week'));
+            expect(dialog).toHaveProperty('open', true);
+
+            // Selecting the text, ending outside the box: stays open.
+            fireEvent.pointerDown(within(dialog).getByText('Easy week'));
+            fireEvent.click(dialog);
+            expect(dialog).toHaveProperty('open', true);
+
+            fireEvent.pointerDown(dialog);
+            fireEvent.click(dialog);
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+
+        it('shows them with Enter', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.keyDown(dayCell('2026-11-23', 'notes'), { key: 'Enter' });
+
+            expect(await screen.findByRole('dialog', { name: 'Notes 11.23' })).toHaveTextContent('Easy week');
+        });
+
+        it('shows them on phones when the week is tapped, without editing', async () => {
+            const matchMedia = window.matchMedia;
+            window.matchMedia = (media) => ({ ...matchMedia(media), matches: media !== '(prefers-color-scheme: dark)' });
+            try {
+                withNotes('Easy week');
+                await renderPlanner();
+
+                fireEvent.click(weekCell('2026-11-23'));
+                const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+                expect(dialog).toHaveTextContent('Easy week');
+            } finally {
+                window.matchMedia = matchMedia;
+            }
+        });
+
+        it('opens nothing for a week without notes', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-30', 'notes'));
+            await settle();
+
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        });
+    });
+
+    it('heads the average 5 wk avg, on tablets 5 wk x̄', async () => {
+        mockApi();
+        await renderPlanner();
+        expect(header('average')).toHaveTextContent('5 wk avg');
+        cleanup();
+
+        const matchMedia = window.matchMedia;
+        window.matchMedia = (media) => ({ ...matchMedia(media), matches: media === '(max-width: 1023px)' });
+        try {
+            mockApi();
+            await renderPlanner();
+            expect(header('average')).toHaveTextContent('5 wk x̄');
+        } finally {
+            window.matchMedia = matchMedia;
+        }
     });
 
     it('plans a day in the popup and saves the week', async () => {
@@ -258,8 +398,9 @@ describe('StravaPlanner', () => {
         expect(await screen.findByText('Imported 1 week.')).toBeInTheDocument();
         expect(posts()).toHaveLength(1);
         expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/strava/plans?from=2026-11-16&weeks=3');
-        // The chart's weeks too: before and after the import.
-        await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/strava/plans?from=2026-06-22&weeks=49')).toHaveLength(2));
+        // The chart's weeks too: before the import, and the weeks it had loaded (here the 3 of the table) after.
+        expect(fetchMock.mock.calls.filter(([url]) => url === CHART_URL)).toHaveLength(1);
+        await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/strava/plans?from=2026-11-16&weeks=3')).toHaveLength(2));
         await waitFor(() => expect(dayCell('2026-11-30', 'Sun')).toHaveTextContent('20'));
         expect(dayCell('2026-11-30', 'Mon').textContent.trim()).toBe('');
     });
@@ -408,8 +549,8 @@ describe('StravaPlanner', () => {
         await waitFor(() => expect(puts()).toHaveLength(2));
         // The other days of the weeks stay; nothing planned was replaced.
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 30 } }, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null }],
         ]));
         expect(window.confirm).not.toHaveBeenCalled();
         expect(await screen.findByText('Copied Sat 11.16 to Sat 11.30, Sat 11.23.')).toBeInTheDocument();
@@ -434,7 +575,7 @@ describe('StravaPlanner', () => {
         await waitFor(() => expect(puts()).toHaveLength(3));
         expect(puts().slice(1)).toEqual(expect.arrayContaining([
             ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 3 } }, notes: null }],
-            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 3 }, Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 3 }, Sat: { Bike: 35 } }, notes: null }],
         ]));
     });
 
@@ -455,7 +596,7 @@ describe('StravaPlanner', () => {
 
         // Both days of the week in one save.
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 30 }, Sun: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 }, Sun: { Bike: 35 } }, notes: null }],
         ]));
         expect(window.confirm).not.toHaveBeenCalled();
         expect(screen.queryByLabelText('Run')).not.toBeInTheDocument();
@@ -474,8 +615,8 @@ describe('StravaPlanner', () => {
         // The copied day is in the range, but doesn't change.
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 30 } }, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null }],
         ]));
     });
 
@@ -489,7 +630,7 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(window.confirm).toHaveBeenCalledWith('Replace Wed 11.23 with Sat 11.16?'));
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Bike: 35 } }, notes: null }],
         ]));
     });
 
@@ -686,7 +827,7 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 8 }, Sat: { Bike: 30 } }, notes: null }],
+            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 8 }, Sat: { Bike: 35 } }, notes: null }],
             ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 8 } }, notes: null }],
         ]));
         await waitFor(() => expect(screen.queryByLabelText('Run')).not.toBeInTheDocument());

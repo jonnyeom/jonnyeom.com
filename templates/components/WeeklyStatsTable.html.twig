@@ -49,7 +49,8 @@
                     <th>Sat</th>
                     <th>Sun</th>
                     <th>total</th>
-                    <th>5 wk avg</th>
+                    {# Tablets and phones: x̄, the mean. is-relative: the screen reader text (absolute) stays in the table's scrolling box, else it widens the page. #}
+                    <th class="is-relative" title="5-week average"><span class="is-hidden-touch">5 wk avg</span><span class="is-hidden-desktop"><span aria-hidden="true">5 wk x̄</span><span class="is-sr-only">5-week average</span></span></th>
                     <th title="Change of the 5-week average from the week before">5 wk Δ</th>
                 </tr>
                 </thead>

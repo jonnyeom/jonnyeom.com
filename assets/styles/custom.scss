@@ -135,28 +135,20 @@ h6:hover .heading-permalink,
   }
 }
 
-// Weekly mileage chart (PlanChart) of the Plan and Progress pages. The outer box scrolls horizontally;
-// PlanChart opens it at the current week. `direction: rtl` keeps the view in place when the chart gets
-// wider; the inner box switches back to left-to-right.
+// Weekly mileage chart (PlanChart) of the Plan and Progress pages: Chart.js fills this box
+// (maintainAspectRatio: false); it zooms and pans inside it (chartjs-plugin-zoom).
 .strava-weekly-chart {
-  direction: rtl;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-// Chart.js fills this box (maintainAspectRatio: false): 25 weeks fit in the visible width.
-.strava-weekly-chart__inner {
-  direction: ltr;
   position: relative;
   height: 260px;
-  width: calc(100% * var(--chart-weeks, 25) / 25);
-  min-width: 100%;
 
-  // Phones: 12 weeks.
   @media (max-width: 768px) {
     height: 220px;
-    width: calc(100% * var(--chart-weeks, 12) / 12);
   }
+}
+
+// Below the chart: its Reset zoom button (a small button's height, also without it).
+.strava-weekly-chart__below {
+  min-height: 1.75rem;
 }
 
 // Plan page (StravaPlanner, AG Grid): highlight the current week.
@@ -204,8 +196,9 @@ h6:hover .heading-permalink,
   color: #898781;
 }
 
-// Plan page, phones: less side padding, so the days, Plan and Actual fit.
-.strava-plan-section {
+// Plan and Progress pages, phones: less side padding, so the Plan page's days, Plan and Actual fit (and
+// both pages are as wide).
+.strava-section {
   @media (max-width: 768px) {
     padding-left: 0.75rem;
     padding-right: 0.75rem;
@@ -227,5 +220,22 @@ h6:hover .heading-permalink,
 @media (hover: hover) and (pointer: fine) {
   .strava-day--several:hover .dropdown-menu {
     display: block;
+  }
+}
+
+// Plan page: a week's notes in full (tap them).
+.strava-plan-notes {
+  width: min(36rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 0;
+  background: transparent;
+
+  &::backdrop {
+    background-color: rgba(10, 10, 10, 0.6);
+  }
+
+  // Its edge, also on the darkened page in dark mode.
+  .box {
+    border: 1px solid var(--bulma-border);
   }
 }

@@ -1,26 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import {
     addWeeks,
+    axisLabel,
+    axisLevel,
+    axisTicks,
     cellsBetween,
-    chartRange,
+    chartLoadSize,
+    chartView,
     chartWeeks,
+    weeksBetween,
+    weekAverages,
     hasPlan,
     normalizeWeek,
     relativeMiles,
     round1,
     sameSports,
     weekLabel,
+    weekLabelWithYear,
     weekTotal,
     withDay,
 } from './plan.js';
 
 describe('relativeMiles', () => {
-    it('weights each sport like the stats (bike ÷3, swim ×4, tennis ×2)', () => {
+    it('weights each sport like the stats (bike ÷3.5, swim ×4, tennis ×2)', () => {
         expect(relativeMiles({ Run: 5 })).toBe(5);
-        expect(relativeMiles({ Bike: 30 })).toBe(10);
+        expect(relativeMiles({ Bike: 35 })).toBe(10);
         expect(relativeMiles({ Swim: 1 })).toBe(4);
         expect(relativeMiles({ Tennis: 1.5 })).toBe(3);
-        expect(relativeMiles({ Run: 5, Bike: 30, Swim: 1, Tennis: 1.5 })).toBe(22);
+        expect(relativeMiles({ Run: 5, Bike: 35, Swim: 1, Tennis: 1.5 })).toBe(22);
     });
 
     it('treats a missing day, missing sports and junk as 0', () => {
@@ -32,7 +39,7 @@ describe('relativeMiles', () => {
 
 describe('weekTotal', () => {
     it('adds the relative miles of every day', () => {
-        expect(weekTotal({ Mon: { Run: 5 }, Wed: { Bike: 30 }, Sun: { Swim: 1 } })).toBe(19);
+        expect(weekTotal({ Mon: { Run: 5 }, Wed: { Bike: 35 }, Sun: { Swim: 1 } })).toBe(19);
         expect(weekTotal({})).toBe(0);
     });
 });
@@ -49,6 +56,8 @@ describe('weeks', () => {
     it('labels a week like the stats table', () => {
         expect(weekLabel('2026-11-23')).toBe('11.23');
         expect(weekLabel('2027-01-04')).toBe('1.04');
+        expect(weekLabelWithYear('2026-09-14')).toBe('9.14.2026');
+        expect(weekLabelWithYear('2027-01-04')).toBe('1.04.2027');
     });
 
     it('adds weeks across months and years', () => {
@@ -107,42 +116,60 @@ describe('cellsBetween', () => {
     });
 });
 
-describe('chartRange', () => {
-    it('loads 18 weeks before the current one, 26 after, and 4 more before for the average', () => {
-        expect(chartRange('2026-11-23')).toEqual({ from: '2026-06-22', weeks: 49 });
-    });
-});
-
 const run = (miles) => ({ Mon: { Run: miles } });
 
-// Every week of chartRange('2026-11-23'), as the API returns them; `plans` by week.
-const loaded = (plans = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
-    .map((weekStart) => ({ weekStart, days: plans[weekStart] ?? {} }));
+// 49 weeks from 2026-06-22, as the API returns them; `plans` and `actuals` (miles) by week.
+const loaded = (plans = {}, actuals = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
+    .map((weekStart) => ({
+        weekStart,
+        days: plans[weekStart] ?? {},
+        actual: weekStart in actuals ? { totalMiles: actuals[weekStart], fiveWeekAverage: 0 } : null,
+    }));
 
 const byStart = (weeks) => Object.fromEntries(weeks.map((week) => [week.weekStart, week]));
 
 describe('chartWeeks', () => {
     const CURRENT = '2026-11-23';
 
-    it('keeps the 45 weeks of the chart, oldest first', () => {
-        const weeks = chartWeeks(loaded(), [], CURRENT).map((week) => week.weekStart);
+    it('shows every week from shownFrom, oldest first, also those without data', () => {
+        const weeks = chartWeeks(loaded(), [], CURRENT, '2026-06-29').map((week) => week.weekStart);
 
-        expect(weeks).toHaveLength(45);
-        expect(weeks[0]).toBe('2026-07-20');
-        expect(weeks[18]).toBe(CURRENT);
-        expect(weeks[44]).toBe('2027-05-24');
+        // The 49 weeks loaded, but the first.
+        expect(weeks).toHaveLength(48);
+        expect(weeks[0]).toBe('2026-06-29');
+        expect(weeks.at(-1)).toBe('2027-05-24');
     });
 
-    it('averages the plans of the week and the 4 before it, a week without plan counting as 0', () => {
+    it('counts the weeks before shownFrom in the averages', () => {
+        const weeks = byStart(chartWeeks(loaded({ '2026-07-20': run(5) }, { '2026-06-22': 10 }), [], CURRENT, '2026-07-20'));
+
+        expect(weeks['2026-06-22']).toBeUndefined();
+        expect(weeks['2026-07-20'].plannedAverage).toBe(3); // (10 + 0 + 0 + 0 + 5) / 5
+    });
+
+    it('averages the plan of the week and the actual miles of the 4 done before it', () => {
         const weeks = byStart(chartWeeks(loaded({
-            '2026-06-22': run(10), // Before the chart: only counts for the average.
+            '2026-06-22': run(99), // Done: its actual miles count, not its plan.
             '2026-07-20': run(5),
-            '2026-11-02': run(4),
             '2026-11-16': run(6),
+        }, {
+            '2026-06-22': 10, // Before the chart: only counts for the average.
+            '2026-11-02': 4,
+            '2026-11-16': 50, // The week itself: its plan counts.
         }), [], CURRENT));
 
         expect(weeks['2026-07-20'].plannedAverage).toBe(3); // (10 + 0 + 0 + 0 + 5) / 5
         expect(weeks['2026-11-16'].plannedAverage).toBe(2); // (0 + 0 + 4 + 0 + 6) / 5
+    });
+
+    it('counts the plans of the current and later weeks', () => {
+        const weeks = byStart(chartWeeks(loaded({
+            '2026-11-16': run(99),
+            [CURRENT]: run(8),
+            '2026-11-30': run(10),
+        }, { '2026-11-09': 2, '2026-11-16': 6, [CURRENT]: 3 }), [], CURRENT));
+
+        expect(weeks['2026-11-30'].plannedAverage).toBe(5.2); // (0 + 2 + 6 + 8 planned + 10) / 5
     });
 
     it('has no planned average for a week without plan', () => {
@@ -168,9 +195,84 @@ describe('chartWeeks', () => {
         expect(weeks['2026-11-16'].plannedAverage).toBe(3.2);
     });
 
-    it('leaves out the latest weeks outside the chart', () => {
-        const weeks = chartWeeks(loaded(), [{ weekStart: '2026-01-05', days: run(3) }], CURRENT);
+    it('takes in the latest weeks after the loaded ones', () => {
+        const weeks = chartWeeks(loaded(), [{ weekStart: '2027-05-31', days: run(3) }], CURRENT, '2026-06-22');
 
-        expect(weeks.some((week) => week.weekStart === '2026-01-05')).toBe(false);
+        expect(weeks.at(-1).weekStart).toBe('2027-05-31');
+    });
+});
+
+describe('the chart\'s axis', () => {
+    const weeks = Array.from({ length: 60 }, (_, i) => ({ weekStart: addWeeks('2026-11-02', i) }));
+
+    it('labels weeks while a week has 20px, else months, as many as have 40px', () => {
+        expect(axisLevel(25, 1100)).toEqual({ level: 'week', step: 1 });
+        expect(axisLevel(12, 340)).toEqual({ level: 'week', step: 1 });
+        expect(axisLevel(60, 1100)).toEqual({ level: 'month', step: 1 });
+        expect(axisLevel(260, 1100)).toEqual({ level: 'month', step: 3 });
+        expect(axisLevel(260, 340)).toEqual({ level: 'month', step: 12 });
+    });
+
+    it('labels every week, or the first week of every step-th month from January', () => {
+        expect(axisTicks(weeks, 0, 4, { level: 'week' })).toEqual([0, 1, 2, 3, 4]);
+        // 2026-11-02, 2026-12-07, 2027-01-04, 2027-02-01.
+        expect(axisTicks(weeks, 0, 13, { level: 'month', step: 1 })).toEqual([0, 5, 9, 13]);
+        // January and July 2027.
+        expect(axisTicks(weeks, 0, 59, { level: 'month', step: 6 })).toEqual([9, 35]);
+    });
+
+    it('labels the first week shown when no month starts in view', () => {
+        expect(axisTicks(weeks, 1, 3, { level: 'month', step: 1 })).toEqual([1]);
+    });
+
+    it('labels a week as 9.14, a month as Sep, January as its year', () => {
+        expect(axisLabel('2026-09-14', 'week')).toBe('9.14');
+        expect(axisLabel('2026-09-14', 'month')).toBe('Sep');
+        expect(axisLabel('2027-01-04', 'month')).toBe('2027');
+    });
+});
+
+describe('chartLoadSize', () => {
+    it('loads 30 weeks, doubled until more than are in view', () => {
+        expect(chartLoadSize(12)).toBe(30);
+        expect(chartLoadSize(25)).toBe(30);
+        expect(chartLoadSize(30)).toBe(60);
+        expect(chartLoadSize(59)).toBe(60);
+        expect(chartLoadSize(100)).toBe(120);
+        expect(chartLoadSize(200)).toBe(240);
+    });
+});
+
+describe('chartView', () => {
+    const weeks = Array.from({ length: 100 }, (_, i) => ({ weekStart: addWeeks('2026-01-05', i) }));
+
+    it('shows the current week a third in, with no more weeks after it than are loaded at first', () => {
+        // 2026-11-23 is week 46: 9 weeks before it, 15 after (CHART_WEEKS_AHEAD).
+        expect(chartView(weeks, '2026-11-23', 25)).toEqual({ min: 37, max: 61 });
+        // Phones: 4 before, 7 after.
+        expect(chartView(weeks, '2026-11-23', 12)).toEqual({ min: 42, max: 53 });
+    });
+
+    it('counts the weeks from one Monday to another', () => {
+        expect(weeksBetween('2026-11-23', '2027-01-04')).toBe(6);
+        expect(weeksBetween('2026-11-23', '2026-11-09')).toBe(-2);
+    });
+
+    it('stays within the weeks there are', () => {
+        expect(chartView(weeks, '2026-01-12', 25)).toEqual({ min: 0, max: 24 });
+        expect(chartView(weeks.slice(0, 50), '2026-11-23', 25)).toEqual({ min: 25, max: 49 });
+        expect(chartView(weeks.slice(0, 10), '2026-01-12', 25)).toEqual({ min: 0, max: 9 });
+    });
+});
+
+describe('weekAverages', () => {
+    it('has the actual average of the stats, null without stats', () => {
+        const averages = weekAverages([
+            { weekStart: '2026-11-16', days: {}, actual: { totalMiles: 6, fiveWeekAverage: 4.2 } },
+            { weekStart: '2026-11-23', days: {}, actual: null },
+        ], '2026-11-23');
+
+        expect(averages.get('2026-11-16').actualAverage).toBe(4.2);
+        expect(averages.get('2026-11-23').actualAverage).toBeNull();
     });
 });

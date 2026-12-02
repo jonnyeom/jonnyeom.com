@@ -10,9 +10,10 @@ import {
     ValidationModule,
 } from 'ag-grid-community';
 import { AgGridReact, useGridCellEditor } from 'ag-grid-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PlanChart from '../components/PlanChart.jsx';
 import useChartWeeks from '../components/useChartWeeks.js';
+import useMediaQuery from '../components/useMediaQuery.js';
 import WeekActionBar from '../components/WeekActionBar.jsx';
 import {
     addWeeks,
@@ -29,6 +30,7 @@ import {
     round1,
     sameSports,
     SPORTS,
+    weekAverages,
     weekLabel,
     weekTotal,
     withDay,
@@ -78,15 +80,6 @@ const useLatestState = (initial) => {
     return [value, set, ref];
 };
 
-const useMediaQuery = (media) => useSyncExternalStore(
-    (onChange) => {
-        const query = window.matchMedia(media);
-        query.addEventListener('change', onChange);
-        return () => query.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia(media).matches,
-);
-
 /** Day cell: relative miles and the icons of the planned sports (on phones: "*" for several sports). */
 const DayCellRenderer = ({ value, compact, editable }) => {
     const miles = relativeMiles(value);
@@ -130,7 +123,10 @@ const dayTooltip = ({ value }) => {
     return planned.length ? planned.map((sport) => `${sport.type}: ${value[sport.type]} mi`).join('\n') : undefined;
 };
 
-/** Week cell: the week; on phones a dot for its notes (their column is hidden). */
+/**
+ * Week cell: the week; on phones a dot for its notes (their column is hidden; without editing, tapping the
+ * week shows them).
+ */
 const WeekCellRenderer = ({ data, compact }) => (
     <span>{weekLabel(data.weekStart)}{compact && data.notes && <span className="has-text-grey"> •</span>}</span>
 );
@@ -222,8 +218,19 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     const dark = useMediaQuery('(prefers-color-scheme: dark)');
     // Phones: all 7 days fit; totals go under the week, the other columns are hidden.
     const compact = useMediaQuery('(max-width: 768px)');
+    // Tablets and phones (Bulma's touch): shorter headers.
+    const touch = useMediaQuery('(max-width: 1023px)');
+    // The week whose notes are open (tapping its notes shows them in full).
+    const [notesWeek, setNotesWeek] = useState(null);
+    const notesDialog = useRef(null);
 
-    const theme = useMemo(() => (dark ? themeQuartz.withPart(colorSchemeDark) : themeQuartz), [dark]);
+    // Half the default side padding of the cells (16px), for more room in the narrow columns below. Their
+    // widths add up to at most 910px, so the grid fits its container (is-max-desktop) from a 1024px
+    // window on (928px).
+    const theme = useMemo(() => {
+        const base = themeQuartz.withParams({ cellHorizontalPaddingScale: 0.5 });
+        return dark ? base.withPart(colorSchemeDark) : base;
+    }, [dark]);
 
     useEffect(() => {
         api(apiUrl)
@@ -238,10 +245,15 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
 
     // The weeks of the table are the up-to-date ones (edited here). Shown once the chart's are loaded, so
     // the chart opens at the current week with all its weeks.
-    const loadedChartWeeks = useChartWeeks(apiUrl, currentWeek, chartVersion);
+    const {
+        weeks: loadedChartWeeks,
+        shownFrom: chartShownFrom,
+        loadEarlier: loadEarlierChartWeeks,
+        loadLater: loadLaterChartWeeks,
+    } = useChartWeeks(apiUrl, currentWeek, chartVersion);
     const shownChartWeeks = useMemo(
-        () => (loadedChartWeeks === null ? [] : chartWeeks(loadedChartWeeks, weeks, currentWeek)),
-        [loadedChartWeeks, weeks, currentWeek],
+        () => (loadedChartWeeks === null ? [] : chartWeeks(loadedChartWeeks, weeks, currentWeek, chartShownFrom)),
+        [loadedChartWeeks, weeks, currentWeek, chartShownFrom],
     );
 
     const replaceWeek = (to) => setWeeks((current) => current.map((week) => (week.weekStart === to.weekStart ? to : week)));
@@ -397,17 +409,17 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             headerName: compact ? 'Wk' : 'Week',
             field: 'weekStart',
             pinned: 'left',
-            width: compact ? 52 : 100,
+            width: compact ? 52 : 85,
             cellClass: compact ? 'has-text-weight-bold px-1' : 'has-text-weight-bold',
             headerClass: compact ? 'px-1' : undefined,
             cellRenderer: WeekCellRenderer,
             cellRendererParams: { compact },
-            cellStyle: editable ? { cursor: 'pointer' } : undefined,
+            cellClassRules: { 'is-clickable': ({ data }) => editable || (compact && Boolean(data.notes)) },
         },
         ...DAYS.map((day) => ({
             headerName: day,
             colId: day,
-            minWidth: compact ? 28 : 70,
+            minWidth: compact ? 28 : 65,
             flex: 1,
             editable,
             cellClass: compact ? 'is-flex is-align-items-center px-1' : 'is-flex is-align-items-center',
@@ -432,7 +444,7 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         {
             headerName: 'Plan',
             colId: 'plan',
-            width: compact ? 40 : 75,
+            width: compact ? 40 : 65,
             valueGetter: ({ data }) => round1(weekTotal(data.days)),
             valueFormatter: ({ value }) => (value > 0 ? `${value}` : ''),
             cellClass: compact ? 'has-text-weight-bold px-1' : 'has-text-weight-bold',
@@ -441,29 +453,45 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         {
             headerName: compact ? 'Act' : 'Actual',
             colId: 'actual',
-            width: compact ? 40 : 75,
+            width: compact ? 40 : 70,
             valueGetter: ({ data }) => data.actual?.totalMiles ?? null,
             valueFormatter: ({ value }) => (value === null ? '' : `${value}`),
             cellClass: compact ? 'px-1' : undefined,
             headerClass: compact ? 'px-1' : undefined,
         },
         ...(compact ? [] : [{
+            headerName: touch ? '5 wk x̄' : '5 wk avg',
+            headerTooltip: '5-week average',
+            colId: 'average',
+            width: 80,
+            valueGetter: ({ data }) => data.fiveWeekAverage,
+            valueFormatter: ({ value }) => (value === null ? '' : `${value}`),
+            // The planned average: from the current week on, or without stats.
+            cellClassRules: { 'has-text-grey': ({ data }) => data.averagePlanned },
+            tooltipValueGetter: ({ data }) => (data.averagePlanned ? 'Planned 5-week average' : undefined),
+        },
+        {
             headerName: '±',
+            headerTooltip: 'Change of the 5-week average from the week before',
             colId: 'diff',
-            width: 65,
-            valueGetter: ({ data }) => {
-                const plan = weekTotal(data.days);
-                return data.actual && plan > 0 ? round1(data.actual.totalMiles - plan) : null;
-            },
+            width: 55,
+            valueGetter: ({ data }) => data.fiveWeekChange,
             valueFormatter: ({ value }) => (value === null ? '' : `${value > 0 ? '+' : ''}${value}`),
             cellClassRules: {
                 'has-text-success': ({ value }) => value !== null && value >= 0,
                 'has-text-danger': ({ value }) => value !== null && value < 0,
             },
         },
-        // Edited from the week bar (select the week, Notes).
-        { headerName: 'Notes', field: 'notes', minWidth: 90, flex: 1, tooltipField: 'notes' }]),
-    ], [editable, compact]);
+        // Tapped: the notes in full. Edited from the week bar (select the week, Notes).
+        {
+            headerName: 'Notes',
+            field: 'notes',
+            minWidth: 100,
+            flex: 2,
+            tooltipField: 'notes',
+            cellClassRules: { 'is-clickable': ({ value }) => Boolean(value) },
+        }]),
+    ], [editable, compact, touch]);
 
     const rowClassRules = useMemo(() => ({ 'strava-plan-current-week': ({ data }) => data.weekStart === currentWeek }), [currentWeek]);
 
@@ -472,8 +500,32 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         updateWeek(data.weekStart, (week) => ({ days: withDay(week.days, colDef.colId, newValue) }));
     };
 
-    // Newest first, like the stats table.
-    const rows = useMemo(() => weeks.toReversed(), [weeks]);
+    // The 5-week averages, also of the weeks of the chart: the table's first weeks need the ones before.
+    const averages = useMemo(() => {
+        const byStart = new Map([...(loadedChartWeeks ?? []), ...weeks].map((week) => [week.weekStart, week]));
+        return weekAverages([...byStart.values()], currentWeek);
+    }, [loadedChartWeeks, weeks, currentWeek]);
+
+    // Newest first, like the stats table. Each week with its 5-week average and its change from the week
+    // before: the actual average of the weeks done, the planned one from the current week (in progress)
+    // on; each falls back to the other.
+    const rows = useMemo(() => {
+        const shownAverage = (weekStart) => {
+            const { actualAverage = null, plannedAverage = null } = averages.get(weekStart) ?? {};
+            const planned = plannedAverage !== null && (weekStart >= currentWeek || actualAverage === null);
+            return { average: planned ? plannedAverage : actualAverage, planned };
+        };
+        return weeks.toReversed().map((week) => {
+            const { average, planned } = shownAverage(week.weekStart);
+            const { average: previous } = shownAverage(addWeeks(week.weekStart, -1));
+            return {
+                ...week,
+                fiveWeekAverage: average,
+                averagePlanned: planned,
+                fiveWeekChange: average === null || previous === null ? null : round1(average - previous),
+            };
+        });
+    }, [weeks, averages, currentWeek]);
     const selection = rows.filter((week) => selectedWeeks.includes(week.weekStart));
 
     // Ctrl/⌘+click adds a day to / removes it from the selected days; Shift+click selects up to it.
@@ -488,8 +540,17 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
             : [...current, cell]));
     };
 
+    // Tapping the notes (or Enter on them) shows them in full; on phones (no Notes column) tapping the week,
+    // without editing (else it selects the week, and its bar shows the notes).
+    const opensNotes = (colDef, data) => Boolean(data.notes)
+        && (colDef.field === 'notes' || (compact && !editable && colDef.field === 'weekStart'));
+
     // Tapping a week adds it to / removes it from the selection; tapping a day edits it.
     const onCellClicked = ({ colDef, data, event, api: grid }) => {
+        if (opensNotes(colDef, data)) {
+            setNotesWeek(data);
+            return;
+        }
         if (!editable || isFillHandle(event)) {
             return;
         }
@@ -530,8 +591,13 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     // Ctrl/⌘+C copies the focused day, or the focused week in the other columns. Ctrl/⌘+V pastes what was
     // copied last: a day into the selected days (or the focused day when none are), a week as above.
     // Escape unselects the days and forgets what was copied. Left alone in an open editor, where they
-    // copy and paste text.
+    // copy and paste text. Enter on notes shows them in full.
     const onCellKeyDown = ({ event, data, colDef, api: grid }) => {
+        // Not a held key: its repeats would close (Close has the focus) and open them again.
+        if (event.key === 'Enter' && !event.repeat && opensNotes(colDef, data)) {
+            setNotesWeek(data);
+            return;
+        }
         if (!editable || grid.getEditingCells().length > 0) {
             return;
         }
@@ -607,6 +673,38 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         }
     };
 
+    // The notes open as a modal dialog over the page; Escape, Close or a tap outside the box closes it.
+    const notesOpen = notesWeek !== null;
+    useEffect(() => {
+        const dialog = notesDialog.current;
+        if (!notesOpen || !dialog) {
+            return undefined;
+        }
+        dialog.showModal();
+        // Only a tap that starts outside the box too: selecting its text may end outside it.
+        let downOutside = false;
+        const onPointerDown = (event) => {
+            downOutside = event.target === dialog;
+        };
+        const onPointerCancel = () => {
+            downOutside = false;
+        };
+        const closeOutside = (event) => {
+            if (downOutside && event.target === dialog) {
+                dialog.close();
+            }
+            downOutside = false;
+        };
+        dialog.addEventListener('pointerdown', onPointerDown);
+        dialog.addEventListener('pointercancel', onPointerCancel);
+        dialog.addEventListener('click', closeOutside);
+        return () => {
+            dialog.removeEventListener('pointerdown', onPointerDown);
+            dialog.removeEventListener('pointercancel', onPointerCancel);
+            dialog.removeEventListener('click', closeOutside);
+        };
+    }, [notesOpen]);
+
     // Escape cancels the drag, and so does losing the corner (when its day is cleared).
     const dragging = fill !== null;
     useEffect(() => {
@@ -629,137 +727,168 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         };
     }, [dragging]);
 
-    const chart = <PlanChart weeks={shownChartWeeks} currentWeek={currentWeek} />;
+    // The full width of the page; the table below is narrower (a desktop's width).
+    const chart = (
+        <div className="container is-fluid px-0">
+            <PlanChart
+                weeks={shownChartWeeks}
+                currentWeek={currentWeek}
+                onNearStart={loadEarlierChartWeeks}
+                // The table may have later weeks than the chart's own: more after those.
+                onNearEnd={(visible) => loadLaterChartWeeks(visible, shownChartWeeks.at(-1)?.weekStart ?? null)}
+            />
+        </div>
+    );
 
     // Until the weeks are loaded: the chart (the same element as below, so it stays), no spinner.
     if (weeks.length === 0) {
         return (
-            <div>
+            <>
                 {chart}
-                {error && <div className="notification is-danger">{error}</div>}
-            </div>
+                {error && <div className="container is-max-desktop"><div className="notification is-danger">{error}</div></div>}
+            </>
         );
     }
 
     const highlightedCells = fill ? cellsBetween(rows, fill.from, fill.to) : selectedCells;
 
     return (
-        <div>
+        <>
             {chart}
-            {error && <div className="notification is-danger is-light py-2">{error}</div>}
-            <div className="is-flex is-align-items-center is-justify-content-space-between mb-3">
-                <span className="is-size-7 has-text-grey">
-                    {notice ?? (editable
-                        ? (compact
-                            ? 'Tap a day to plan it, or a week to copy and paste it.'
-                            : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')
-                        : 'Relative miles: bike ÷3, swim ×4, tennis ×2.')}
-                </span>
-                {!editable && <a href={connectUrl} className="button is-small mb-0 ml-2">Connect to edit</a>}
-            </div>
-            <div className="has-text-centered pb-3">
-                <button type="button" className="button is-small" onClick={() => loadMore('later')} disabled={loading}>
-                    Later weeks
-                </button>
-            </div>
-            {selection.length > 0 && (
-                <>
-                    <WeekActionBar
-                        key={selectedWeeks.join(',')}
-                        selection={selection}
-                        copied={copied?.week}
-                        compact={compact}
-                        onCopy={copyWeek}
-                        onPaste={(targets) => pasteWeeks(copied.week, targets)}
-                        onClear={clearWeeks}
-                        onSaveNotes={(week, notes) => updateWeek(week.weekStart, () => ({ notes }))}
-                        onClose={() => setSelectedWeeks([])}
-                    />
-                    {/* Highlights the selected rows without redrawing the grid (which would close an open editor). */}
-                    <style>
-                        {`${selection.map((week) => `.strava-plan-grid .ag-row[row-id="${week.weekStart}"]`).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
-                    </style>
-                </>
-            )}
-            {highlightedCells.length > 0 && (
-                <style>
-                    {`${highlightedCells.map(cellSelector).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
-                </style>
-            )}
-            {copied?.cell && (
-                <style>
-                    {`${cellSelector(copied.cell)} { outline: 2px dashed #3987e5; outline-offset: -2px; }`}
-                </style>
-            )}
-            <div
-                className="strava-plan-grid"
-                onPointerDown={onFillStart}
-                onPointerMove={onFillMove}
-                onPointerUp={onFillEnd}
-                onPointerCancel={() => setFill(null)}
-            >
-                <AgGridReact
-                    ref={gridRef}
-                    theme={theme}
-                    rowData={rows}
-                    columnDefs={columnDefs}
-                    defaultColDef={DEFAULT_COL_DEF}
-                    getRowId={getRowId}
-                    rowHeight={compact ? 44 : undefined}
-                    rowClassRules={rowClassRules}
-                    domLayout="autoHeight"
-                    singleClickEdit
-                    readOnlyEdit
-                    stopEditingWhenCellsLoseFocus
-                    popupParent={document.body}
-                    tooltipShowDelay={300}
-                    onCellEditRequest={onCellEditRequest}
-                    onCellClicked={onCellClicked}
-                    onCellKeyDown={onCellKeyDown}
-                />
-            </div>
-            <div className="has-text-centered py-4">
-                <button type="button" className="button" onClick={() => loadMore('earlier')} disabled={loading}>
-                    Load more
-                </button>
-            </div>
-            <div className="buttons is-centered are-small">
-                <a
-                    className="button is-small mb-0"
-                    href={`${apiUrl}.csv?from=${weeks[0].weekStart}&weeks=${weeks.length}`}
-                    title="Download the weeks shown as a CSV, to open in Google Sheets, Excel or Numbers"
-                    download
-                >
-                    <span className="icon"><i className="fas fa-file-arrow-down" /></span>
-                    <span>Export</span>
-                </a>
-                {editable && (
+            <div className="container is-max-desktop content pb-2">
+                {error && <div className="notification is-danger is-light py-2">{error}</div>}
+                <div className="is-flex is-align-items-center is-justify-content-space-between mb-3">
+                    <span className="is-size-7 has-text-grey">
+                        {notice ?? (editable
+                            ? (compact
+                                ? 'Tap a day to plan it, or a week to copy and paste it.'
+                                : 'Click a day to plan it, or drag its corner up or down to copy it. Click a week to copy and paste it. Ctrl/⌘/Shift+click selects days; Ctrl/⌘+C, Ctrl/⌘+V copy and paste days or weeks.')
+                            : 'Relative miles: bike ÷3.5, swim ×4, tennis ×2.')}
+                    </span>
+                    {!editable && <a href={connectUrl} className="button is-small mb-0 ml-2">Connect to edit</a>}
+                </div>
+                <div className="has-text-centered pb-3">
+                    <button type="button" className="button is-small" onClick={() => loadMore('later')} disabled={loading}>
+                        Later weeks
+                    </button>
+                </div>
+                {selection.length > 0 && (
                     <>
-                        <button
-                            type="button"
-                            className="button is-small mb-0"
-                            title="Upload a CSV (e.g. the export, edited in a spreadsheet)"
-                            onClick={() => importInput.current.click()}
-                            disabled={loading}
-                        >
-                            <span className="icon"><i className="fas fa-file-arrow-up" /></span>
-                            <span>Import</span>
-                        </button>
-                        <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
-                        <a
-                            className="button is-small mb-0"
-                            href={`${apiUrl}/example.csv`}
-                            title="Download a two-week example CSV to fill in and import"
-                            download
-                        >
-                            <span className="icon"><i className="fas fa-file-csv" /></span>
-                            <span>Example import</span>
-                        </a>
+                        <WeekActionBar
+                            key={selectedWeeks.join(',')}
+                            selection={selection}
+                            copied={copied?.week}
+                            compact={compact}
+                            onCopy={copyWeek}
+                            onPaste={(targets) => pasteWeeks(copied.week, targets)}
+                            onClear={clearWeeks}
+                            onSaveNotes={(week, notes) => updateWeek(week.weekStart, () => ({ notes }))}
+                            onClose={() => setSelectedWeeks([])}
+                        />
+                        {/* Highlights the selected rows without redrawing the grid (which would close an open editor). */}
+                        <style>
+                            {`${selection.map((week) => `.strava-plan-grid .ag-row[row-id="${week.weekStart}"]`).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
+                        </style>
                     </>
                 )}
+                {highlightedCells.length > 0 && (
+                    <style>
+                        {`${highlightedCells.map(cellSelector).join(', ')} { background-color: rgba(57, 135, 229, 0.28); }`}
+                    </style>
+                )}
+                {copied?.cell && (
+                    <style>
+                        {`${cellSelector(copied.cell)} { outline: 2px dashed #3987e5; outline-offset: -2px; }`}
+                    </style>
+                )}
+                <div
+                    className="strava-plan-grid"
+                    onPointerDown={onFillStart}
+                    onPointerMove={onFillMove}
+                    onPointerUp={onFillEnd}
+                    onPointerCancel={() => setFill(null)}
+                >
+                    <AgGridReact
+                        ref={gridRef}
+                        theme={theme}
+                        rowData={rows}
+                        columnDefs={columnDefs}
+                        defaultColDef={DEFAULT_COL_DEF}
+                        getRowId={getRowId}
+                        rowHeight={compact ? 44 : undefined}
+                        rowClassRules={rowClassRules}
+                        domLayout="autoHeight"
+                        singleClickEdit
+                        readOnlyEdit
+                        stopEditingWhenCellsLoseFocus
+                        popupParent={document.body}
+                        tooltipShowDelay={300}
+                        onCellEditRequest={onCellEditRequest}
+                        onCellClicked={onCellClicked}
+                        onCellKeyDown={onCellKeyDown}
+                    />
+                </div>
+                <div className="has-text-centered py-4">
+                    <button type="button" className="button" onClick={() => loadMore('earlier')} disabled={loading}>
+                        Load more
+                    </button>
+                </div>
+                <div className="buttons is-centered are-small">
+                    <a
+                        className="button is-small mb-0"
+                        href={`${apiUrl}.csv?from=${weeks[0].weekStart}&weeks=${weeks.length}`}
+                        title="Download the weeks shown as a CSV, to open in Google Sheets, Excel or Numbers"
+                        download
+                    >
+                        <span className="icon"><i className="fas fa-file-arrow-down" /></span>
+                        <span>Export</span>
+                    </a>
+                    {editable && (
+                        <>
+                            <button
+                                type="button"
+                                className="button is-small mb-0"
+                                title="Upload a CSV (e.g. the export, edited in a spreadsheet)"
+                                onClick={() => importInput.current.click()}
+                                disabled={loading}
+                            >
+                                <span className="icon"><i className="fas fa-file-arrow-up" /></span>
+                                <span>Import</span>
+                            </button>
+                            <input ref={importInput} type="file" accept=".csv,text/csv" hidden onChange={importCsv} />
+                            <a
+                                className="button is-small mb-0"
+                                href={`${apiUrl}/example.csv`}
+                                title="Download a two-week example CSV to fill in and import"
+                                download
+                            >
+                                <span className="icon"><i className="fas fa-file-csv" /></span>
+                                <span>Example import</span>
+                            </a>
+                        </>
+                    )}
+                </div>
+                {notesWeek && (
+                    <dialog
+                        ref={notesDialog}
+                        className="strava-plan-notes"
+                        aria-labelledby="strava-plan-notes-title"
+                        onClose={() => setNotesWeek(null)}
+                    >
+                        <div className="box mb-0">
+                            <div className="is-flex is-justify-content-space-between is-align-items-start mb-2">
+                                <p id="strava-plan-notes-title" className="has-text-weight-semibold mb-0">
+                                    Notes {weekLabel(notesWeek.weekStart)}
+                                </p>
+                                <button type="button" className="delete ml-3" aria-label="Close" onClick={() => notesDialog.current.close()} />
+                            </div>
+                            <p className="mb-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{notesWeek.notes}</p>
+                        </div>
+                    </dialog>
+                )}
+                {/* Room for the floating week bar, so it doesn't cover the last rows. */}
+                {selection.length > 0 && <div style={{ height: '6rem' }} />}
             </div>
-            {/* Room for the floating week bar, so it doesn't cover the last rows. */}
-            {selection.length > 0 && <div style={{ height: '6rem' }} />}
-        </div>
+        </>
     );
 }

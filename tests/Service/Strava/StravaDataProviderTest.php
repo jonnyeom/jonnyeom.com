@@ -228,6 +228,59 @@ final class StravaDataProviderTest extends TestCase
         $this->assertThrowsAccessTokenMissing(static fn () => $provider->refreshLatestStats());
     }
 
+    public function testRecalculateStoredStatsRecalculatesFromTheStoredActivitiesWithoutCallingStrava(): void
+    {
+        // Stored with stale totals and averages (e.g. an old bike weighting).
+        $first = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-09'));
+        $first->update(11666.7, 11666.7, [], 1, [
+            ['sport_type' => 'Ride', 'distance' => 35000.0, 'start_date_local' => '2026-11-09T08:00:00Z'],
+        ]);
+        $second = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
+        $second->update(0.0, 0.0, [], 0, []);
+
+        $this->repository
+            ->expects($this->once())
+            ->method('findAllForAthlete')
+            ->with(self::ALLOWED_ATHLETE_ID)
+            ->willReturn([$first, $second]);
+        $this->clientProvider->expects($this->never())->method('getAPIClient');
+        $this->tokenManager->expects($this->never())->method('getValidToken');
+
+        $recorded = [];
+        $this->recorder
+            ->expects($this->once())
+            ->method('record')
+            ->willReturnCallback(static function (int $athleteId, array $stats) use (&$recorded): void {
+                $recorded = $stats;
+            });
+
+        $stats = $this->provider->recalculateStoredStats();
+
+        self::assertCount(2, $recorded);
+        self::assertSame(10000.0, $recorded[0]->getTotalDistance()); // 35000 / 3.5
+        self::assertSame(10000.0, $recorded[0]->getFiveWeekAverage());
+        self::assertSame(5000.0, $recorded[1]->getFiveWeekAverage()); // (10000 + 0) / 2
+        // Newest first.
+        self::assertSame('2026-11-16', $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
+    }
+
+    public function testRecalculateStoredStatsNeedsAnAllowedAthlete(): void
+    {
+        $this->repository->expects($this->never())->method('findAllForAthlete');
+        $this->recorder->expects($this->never())->method('record');
+
+        $provider = new StravaDataProvider(
+            new RequestStack(),
+            $this->clientProvider,
+            new AthleteGuard(''),
+            $this->recorder,
+            $this->repository,
+            $this->tokenManager,
+        );
+
+        $this->assertThrowsAccessTokenMissing(static fn () => $provider->recalculateStoredStats());
+    }
+
     public function testRefreshOnlyFetchesFromTheLatestStoredWeek(): void
     {
         $this->connectAllowedAthlete();

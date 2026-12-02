@@ -125,6 +125,34 @@ class StravaDataProvider
     }
 
     /**
+     * Recalculates the stored weeks of the allowed athlete from their stored activities, e.g. after a
+     * change of SportType::relativeDistance(), for the app:strava:recalculate-stats command. Never
+     * calls Strava.
+     *
+     * @return array<int, WeeklyStat> all stored weeks, newest first
+     *
+     * @throws AccessTokenMissing When no athlete is allowed.
+     */
+    public function recalculateStoredStats(): array
+    {
+        $athleteId = $this->athleteGuard->getAllowedAthleteId();
+        if ($athleteId === null) {
+            throw new AccessTokenMissing();
+        }
+
+        // Every week from the first activity is stored (also the weeks without), so the 5-week
+        // averages can be calculated from these alone.
+        $weeklyStats = array_map(
+            static fn (StravaWeeklyStat $stat): WeeklyStat => $stat->toWeeklyStat(),
+            $this->weeklyStatRepository->findAllForAthlete($athleteId),
+        );
+        self::calculateWeeklyMetrics($weeklyStats);
+        $this->weeklyStatRecorder->record($athleteId, $weeklyStats);
+
+        return array_reverse($weeklyStats);
+    }
+
+    /**
      * @throws AccessTokenMissing
      * @throws IdentityProviderException
      */

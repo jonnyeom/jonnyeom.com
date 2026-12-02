@@ -11,7 +11,7 @@ import { chartWeeks } from '../plan.js';
  */
 export default function StravaChart({ apiUrl, currentWeek }) {
     const [version, setVersion] = useState(0);
-    const loaded = useChartWeeks(apiUrl, currentWeek, version);
+    const { weeks: loaded, shownFrom, loadEarlier, loadLater } = useChartWeeks(apiUrl, currentWeek, version);
 
     useEffect(() => {
         const reload = () => setVersion((current) => current + 1);
@@ -19,7 +19,17 @@ export default function StravaChart({ apiUrl, currentWeek }) {
         return () => window.removeEventListener('strava:refreshed', reload);
     }, []);
 
-    const weeks = useMemo(() => (loaded === null ? [] : chartWeeks(loaded, [], currentWeek)), [loaded, currentWeek]);
+    const weeks = useMemo(
+        () => (loaded === null ? [] : chartWeeks(loaded, [], currentWeek, shownFrom)),
+        [loaded, currentWeek, shownFrom],
+    );
 
-    return <PlanChart weeks={weeks} currentWeek={currentWeek} />;
+    return (
+        <PlanChart
+            weeks={weeks}
+            currentWeek={currentWeek}
+            onNearStart={loadEarlier}
+            onNearEnd={loadLater}
+        />
+    );
 }

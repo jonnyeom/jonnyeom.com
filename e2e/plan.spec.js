@@ -19,7 +19,7 @@ test('plans a day and copies the week to another week', async ({ page, context, 
     const bike = page.getByLabel('Bike');
     // Smaller text makes iPhones zoom in on focus.
     await expect(bike).toHaveCSS('font-size', '16px');
-    await bike.fill('30');
+    await bike.fill('35');
     await page.getByRole('button', { name: 'Done' }).tap();
     await expect(day(source, 'Tue')).toHaveText('10'); // Relative miles.
     await expect(page.locator('.strava-plan-actions')).toBeHidden();

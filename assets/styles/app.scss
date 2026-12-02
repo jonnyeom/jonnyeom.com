@@ -61,6 +61,7 @@
 @use "bulma/sass/elements/content" with (
   $content-heading-weight: 600,
 );
+@forward "bulma/sass/elements/delete";
 @forward "bulma/sass/elements/icon";
 @forward "bulma/sass/elements/image";
 @forward "bulma/sass/elements/notification";

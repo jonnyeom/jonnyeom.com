@@ -1,11 +1,13 @@
 {% extends 'strava/base.html.twig' %}
 
 {% block body %}
-    <section class="section pt-0">
+    <section class="section pt-0 strava-section">
+        {# The chart of the Plan page, full width; outside the live component, it reloads itself after Refresh / Reset. #}
+        <div class="container is-fluid px-0">
+            <div {{ react_component('StravaChart', {apiUrl: path('strava_plan_api_list'), currentWeek: currentWeek}) }}></div>
+        </div>
         <div class="container is-max-desktop">
             <div class="content">
-                {# The chart of the Plan page; outside the live component, it reloads itself after Refresh / Reset. #}
-                <div {{ react_component('StravaChart', {apiUrl: path('strava_plan_api_list'), currentWeek: currentWeek}) }}></div>
                 {{ component('WeeklyStatsTable') }}
 
                 <div class=" is-flex is-align-items-center is-justify-content-center mt-5">
