@@ -67,20 +67,13 @@ export const normalizeWeek = (week) => ({ ...week, days: Array.isArray(week.days
 // Inputs of at least 16px, so phones don't zoom in when one is focused.
 export const inputSize = (compact) => (compact ? '' : ' is-small');
 
-// The chart (Plan and Progress pages): 25 weeks fit in its view (12 on phones; see .strava-weekly-chart__inner),
-// opening with the current week a third in, so 8 weeks before it. 10 more weeks can be scrolled to on
-// either side.
-export const CHART_WEEKS_BEFORE = 18;
-export const CHART_WEEKS = 45;
+// The chart (Plan and Progress pages) has every week with data (see chartWeeks()), and opens showing 25 of
+// them (12 on phones), the current week a third in; it zooms and pans to the others.
+export const CHART_VIEW_WEEKS = 25;
+export const CHART_VIEW_WEEKS_COMPACT = 12;
 
 // The 5-week averages: of the week and the 4 before it.
 const AVERAGE_WEEKS = 5;
-
-/** The weeks to load for the chart: its weeks and the 4 before them, for the planned average. */
-export const chartRange = (currentWeek) => ({
-    from: addWeeks(currentWeek, -(CHART_WEEKS_BEFORE + AVERAGE_WEEKS - 1)),
-    weeks: CHART_WEEKS + AVERAGE_WEEKS - 1,
-});
 
 /**
  * The 5-week averages of each week: `plannedAverage`, of the week's plan and the 4 weeks before it, which
@@ -106,17 +99,29 @@ export const weekAverages = (weeks, currentWeek) => {
 
 /**
  * The weeks of the chart, oldest first, each with its planned 5-week average (`plannedAverage`, see
- * weekAverages()). `loaded` are the weeks of chartRange(); `latest` overrides them (e.g. the weeks being
- * edited).
+ * weekAverages()). `loaded` are every week with data (the API's `all=1`); `latest` overrides them (e.g. the
+ * weeks being edited). From the first week with data to the last, and at least the current week: the
+ * weeks without data before and after them are left out.
  */
 export const chartWeeks = (loaded, latest, currentWeek) => {
     const byStart = new Map([...loaded, ...latest].map((week) => [week.weekStart, week]));
     const all = [...byStart.values()].toSorted((a, b) => a.weekStart.localeCompare(b.weekStart));
     const averages = weekAverages(all, currentWeek);
-    const first = addWeeks(currentWeek, -CHART_WEEKS_BEFORE);
-    const last = addWeeks(first, CHART_WEEKS - 1);
+    const hasData = (week) => week.weekStart === currentWeek || hasPlan(week) || week.actual;
+    const first = all.findIndex(hasData);
+    const last = all.findLastIndex(hasData);
 
     return all
-        .filter((week) => week.weekStart >= first && week.weekStart <= last)
+        .slice(first, last + 1)
         .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
+};
+
+/**
+ * The weeks the chart opens showing (indexes into `weeks`): `count` of them, the current week a third in,
+ * within the weeks there are.
+ */
+export const chartView = (weeks, currentWeek, count) => {
+    const current = weeks.findIndex((week) => week.weekStart === currentWeek);
+    const start = Math.max(0, Math.min((current < 0 ? weeks.length : current) - Math.floor(count / 3), weeks.length - count));
+    return { min: start, max: Math.min(weeks.length, start + count) - 1 };
 };

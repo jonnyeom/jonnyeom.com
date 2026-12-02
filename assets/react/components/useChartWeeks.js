@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { chartRange, normalizeWeek } from '../plan.js';
+import { normalizeWeek } from '../plan.js';
 
 /**
- * Loads the weeks of the chart (see chartRange()) from the plan API, again whenever `version` changes.
+ * Loads the weeks of the chart (every week with data) from the plan API, again whenever `version` changes.
  * Null until they are loaded; [] when they could not be (the chart then shows what else it has); a
  * failed reload keeps the weeks loaded before.
  */
@@ -14,8 +14,7 @@ export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
             return undefined;
         }
         let cancelled = false;
-        const { from, weeks: count } = chartRange(currentWeek);
-        fetch(`${apiUrl}?from=${from}&weeks=${count}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        fetch(`${apiUrl}?all=1`, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
             .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`${response.status}`))))
             .then((body) => body.weeks.map(normalizeWeek))
             .then((loaded) => {

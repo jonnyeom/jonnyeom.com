@@ -54,6 +54,21 @@ final class StravaPlanApiControllerTest extends WebTestCase
         self::assertSame([['weekStart' => '2026-11-02']], $body['weeks']);
     }
 
+    public function testListAllListsEveryWeekWithData(): void
+    {
+        $this->planManager->expects($this->never())->method('getWeeks');
+        $this->planManager
+            ->expects($this->once())
+            ->method('getAllWeeks')
+            ->with(WeeklyPlanManager::weekStartOf(new DateTimeImmutable()))
+            ->willReturn([['weekStart' => '2026-10-26'], ['weekStart' => '2026-11-02']]);
+
+        $this->client->request('GET', '/api/strava/plans?all=1');
+
+        self::assertResponseIsSuccessful();
+        self::assertSame([['weekStart' => '2026-10-26'], ['weekStart' => '2026-11-02']], $this->responseJson()['weeks']);
+    }
+
     public function testListIsEditableForTheConnectedAthlete(): void
     {
         $this->planManager->method('getWeeks')->willReturn([]);

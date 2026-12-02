@@ -14,8 +14,12 @@ use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use LogicException;
 
+use function array_filter;
 use function array_map;
 use function count;
+use function intdiv;
+use function max;
+use function min;
 use function preg_match;
 use function round;
 use function sprintf;
@@ -106,6 +110,28 @@ class WeeklyPlanManager
         }
 
         return $views;
+    }
+
+    /**
+     * Every week with data (a plan or stats), oldest first: from the first such week to the last planned
+     * one, and at least the current week ($currentWeek, a Monday). Like getWeeks(), with the weeks
+     * between them (also those without data).
+     *
+     * @return list<WeekPlanView>
+     */
+    public function getAllWeeks(DateTimeImmutable $currentWeek): array
+    {
+        $athleteId = $this->athleteGuard->getAllowedAthleteId();
+        if ($athleteId === null) {
+            return $this->getWeeks($currentWeek, 1);
+        }
+
+        $plans = $this->planRepository->findWeekRange($athleteId);
+        $stats = $this->statRepository->findWeekRange($athleteId);
+        $first = min(array_filter([$plans['first'], $stats['first'], $currentWeek]));
+        $last  = max(array_filter([$plans['last'], $currentWeek]));
+
+        return $this->getWeeks($first, intdiv((int) $first->diff($last)->days, 7) + 1);
     }
 
     /**

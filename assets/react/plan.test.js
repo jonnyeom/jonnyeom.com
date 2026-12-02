@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     addWeeks,
     cellsBetween,
-    chartRange,
+    chartView,
     chartWeeks,
     weekAverages,
     hasPlan,
@@ -108,15 +108,9 @@ describe('cellsBetween', () => {
     });
 });
 
-describe('chartRange', () => {
-    it('loads 18 weeks before the current one, 26 after, and 4 more before for the average', () => {
-        expect(chartRange('2026-11-23')).toEqual({ from: '2026-06-22', weeks: 49 });
-    });
-});
-
 const run = (miles) => ({ Mon: { Run: miles } });
 
-// Every week of chartRange('2026-11-23'), as the API returns them; `plans` and `actuals` (miles) by week.
+// 49 weeks from 2026-06-22, as the API returns them; `plans` and `actuals` (miles) by week.
 const loaded = (plans = {}, actuals = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
     .map((weekStart) => ({
         weekStart,
@@ -129,13 +123,18 @@ const byStart = (weeks) => Object.fromEntries(weeks.map((week) => [week.weekStar
 describe('chartWeeks', () => {
     const CURRENT = '2026-11-23';
 
-    it('keeps the 45 weeks of the chart, oldest first', () => {
-        const weeks = chartWeeks(loaded(), [], CURRENT).map((week) => week.weekStart);
+    it('keeps the weeks from the first with data to the last, oldest first', () => {
+        const weeks = chartWeeks(loaded({ '2026-12-14': run(5) }, { '2026-07-06': 4 }), [], CURRENT).map((week) => week.weekStart);
 
-        expect(weeks).toHaveLength(45);
-        expect(weeks[0]).toBe('2026-07-20');
-        expect(weeks[18]).toBe(CURRENT);
-        expect(weeks[44]).toBe('2027-05-24');
+        expect(weeks[0]).toBe('2026-07-06');
+        expect(weeks.at(-1)).toBe('2026-12-14');
+        expect(weeks).toHaveLength(24);
+    });
+
+    it('keeps at least the current week', () => {
+        expect(chartWeeks(loaded(), [], CURRENT).map((week) => week.weekStart)).toEqual([CURRENT]);
+        expect(chartWeeks(loaded({ '2026-11-02': run(5) }), [], CURRENT).map((week) => week.weekStart))
+            .toEqual(['2026-11-02', '2026-11-09', '2026-11-16', CURRENT]);
     });
 
     it('averages the plan of the week and the actual miles of the 4 done before it', () => {
@@ -186,10 +185,25 @@ describe('chartWeeks', () => {
         expect(weeks['2026-11-16'].plannedAverage).toBe(3.2);
     });
 
-    it('leaves out the latest weeks outside the chart', () => {
-        const weeks = chartWeeks(loaded(), [{ weekStart: '2026-01-05', days: run(3) }], CURRENT);
+    it('takes in a later week planned in the table', () => {
+        const weeks = chartWeeks(loaded(), [{ weekStart: '2026-12-07', days: run(3) }], CURRENT);
 
-        expect(weeks.some((week) => week.weekStart === '2026-01-05')).toBe(false);
+        expect(weeks.map((week) => week.weekStart)).toEqual([CURRENT, '2026-11-30', '2026-12-07']);
+    });
+});
+
+describe('chartView', () => {
+    const weeks = Array.from({ length: 100 }, (_, i) => ({ weekStart: addWeeks('2026-01-05', i) }));
+
+    it('shows the current week a third in', () => {
+        // 2026-11-23 is week 46: 8 weeks before it.
+        expect(chartView(weeks, '2026-11-23', 25)).toEqual({ min: 38, max: 62 });
+    });
+
+    it('stays within the weeks there are', () => {
+        expect(chartView(weeks, '2026-01-12', 25)).toEqual({ min: 0, max: 24 });
+        expect(chartView(weeks.slice(0, 50), '2026-11-23', 25)).toEqual({ min: 25, max: 49 });
+        expect(chartView(weeks.slice(0, 10), '2026-01-12', 25)).toEqual({ min: 0, max: 9 });
     });
 });
 

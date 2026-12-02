@@ -21,5 +21,6 @@ export default function StravaChart({ apiUrl, currentWeek }) {
 
     const weeks = useMemo(() => (loaded === null ? [] : chartWeeks(loaded, [], currentWeek)), [loaded, currentWeek]);
 
-    return <PlanChart weeks={weeks} currentWeek={currentWeek} />;
+    // "Plan", short next to "Actual" in the legend.
+    return <PlanChart weeks={weeks} currentWeek={currentWeek} planLabel="Plan" />;
 }

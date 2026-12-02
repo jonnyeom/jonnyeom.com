@@ -5,3 +5,8 @@ allowBuilds:
   jpegtran-bin: false
   optipng-bin: false
   pngquant-bin: false
+
+overrides:
+  # chartjs-plugin-zoom asks for ^2.0.8; 2.0.9+ were published in late 2026 after years without a release.
+  # Pinned to the long-standing 2.0.8 until the new versions have been around for a while.
+  hammerjs: 2.0.8

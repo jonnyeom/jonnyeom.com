@@ -117,3 +117,47 @@ test('fits the grid in the page without scrolling sideways', async ({ page }) =>
         await expect.poll(() => viewport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     }
 });
+
+test('zooms the chart with Ctrl + scroll and its keys, and resets it', async ({ page }) => {
+    // 12 weeks in the chart: room to zoom in. Up to 3 weeks from now: plan.spec.js uses the latest weeks.
+    const { currentWeek } = await (await page.request.get('/api/strava/plans')).json();
+    for (let i = -8; i <= 3; i++) {
+        const week = new Date(`${currentWeek}T00:00:00Z`);
+        week.setUTCDate(week.getUTCDate() + 7 * i);
+        const response = await page.request.put(`/api/strava/plans/${week.toISOString().slice(0, 10)}`, {
+            data: { days: { Sat: { Run: 6 } }, notes: null },
+        });
+        expect(response.ok()).toBe(true);
+    }
+    await page.reload();
+    const chart = page.locator('.strava-weekly-chart');
+    await expect(page.locator('.ag-center-cols-container .ag-row').first()).toBeVisible();
+    const reset = page.getByRole('button', { name: 'Reset zoom' });
+    const box = await chart.boundingBox();
+    await expect(reset).toHaveCount(0);
+
+    // Without Ctrl, scrolling over the chart scrolls the page.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expect(reset).toHaveCount(0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+
+    const center = await chart.boundingBox();
+    await page.mouse.move(center.x + center.width / 2, center.y + center.height / 2);
+    // Scrolling up zooms in.
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up('Control');
+    await expect(reset).toBeVisible();
+
+    await reset.click();
+    await expect(reset).toHaveCount(0);
+
+    // The keys: + zooms in, 0 resets.
+    await chart.focus();
+    await page.keyboard.press('+');
+    await expect(reset).toBeVisible();
+    await page.keyboard.press('0');
+    await expect(reset).toHaveCount(0);
+});

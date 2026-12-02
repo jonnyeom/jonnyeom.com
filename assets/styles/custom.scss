@@ -135,27 +135,14 @@ h6:hover .heading-permalink,
   }
 }
 
-// Weekly mileage chart (PlanChart) of the Plan and Progress pages. The outer box scrolls horizontally;
-// PlanChart opens it at the current week. `direction: rtl` keeps the view in place when the chart gets
-// wider; the inner box switches back to left-to-right.
+// Weekly mileage chart (PlanChart) of the Plan and Progress pages: Chart.js fills this box
+// (maintainAspectRatio: false); it zooms and pans inside it (chartjs-plugin-zoom).
 .strava-weekly-chart {
-  direction: rtl;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-// Chart.js fills this box (maintainAspectRatio: false): 25 weeks fit in the visible width.
-.strava-weekly-chart__inner {
-  direction: ltr;
   position: relative;
   height: 260px;
-  width: calc(100% * var(--chart-weeks, 25) / 25);
-  min-width: 100%;
 
-  // Phones: 12 weeks.
   @media (max-width: 768px) {
     height: 220px;
-    width: calc(100% * var(--chart-weeks, 12) / 12);
   }
 }
 

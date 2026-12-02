@@ -8,10 +8,11 @@ import StravaChart from './StravaChart.jsx';
 vi.mock('../components/PlanChart.jsx', () => ({ default: vi.fn(() => null) }));
 
 const API = '/api/strava/plans';
-const RANGE = `${API}?from=2026-06-22&weeks=49`;
+const ALL = `${API}?all=1`;
 
 const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-const weeks = (...starts) => ({ weeks: starts.map((weekStart) => ({ weekStart, days: [], actual: null })) });
+// Weeks with stats (the chart leaves out the weeks without data before and after the others).
+const weeks = (...starts) => ({ weeks: starts.map((weekStart) => ({ weekStart, days: [], actual: { totalMiles: 5, fiveWeekAverage: 5 } })) });
 
 // The weeks the chart shows.
 const chartWeeks = () => PlanChart.mock.lastCall[0].weeks.map((week) => week.weekStart);
@@ -21,15 +22,15 @@ const refreshed = () => act(() => {
 });
 
 describe('StravaChart', () => {
-    it('shows the weeks around the current one', async () => {
+    it('shows every week with data, the planned miles as "Plan"', async () => {
         const fetchMock = vi.fn(() => json(weeks('2026-11-16', '2026-11-23')));
         vi.stubGlobal('fetch', fetchMock);
 
         render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
 
-        expect(PlanChart.mock.lastCall[0]).toEqual({ weeks: [], currentWeek: '2026-11-23' });
+        expect(PlanChart.mock.lastCall[0]).toEqual({ weeks: [], currentWeek: '2026-11-23', planLabel: 'Plan' });
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-16', '2026-11-23']));
-        expect(fetchMock).toHaveBeenCalledWith(RANGE, expect.anything());
+        expect(fetchMock).toHaveBeenCalledWith(ALL, expect.anything());
     });
 
     it('reloads after Refresh / Reset', async () => {

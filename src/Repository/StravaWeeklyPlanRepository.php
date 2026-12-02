@@ -48,4 +48,25 @@ class StravaWeeklyPlanRepository extends ServiceEntityRepository
 
         return $byWeek;
     }
+
+    /**
+     * The first and last week the athlete has a plan for; nulls without any.
+     *
+     * @return array{first: DateTimeImmutable|null, last: DateTimeImmutable|null}
+     */
+    public function findWeekRange(int $athleteId): array
+    {
+        /** @var array{first: string|null, last: string|null} $range */
+        $range = $this->createQueryBuilder('p')
+            ->select('MIN(p.weekStart) AS first, MAX(p.weekStart) AS last')
+            ->andWhere('p.athleteId = :athleteId')
+            ->setParameter('athleteId', $athleteId)
+            ->getQuery()
+            ->getSingleResult();
+
+        return [
+            'first' => $range['first'] === null ? null : new DateTimeImmutable($range['first']),
+            'last' => $range['last'] === null ? null : new DateTimeImmutable($range['last']),
+        ];
+    }
 }
