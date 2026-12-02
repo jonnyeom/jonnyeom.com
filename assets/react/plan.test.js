@@ -4,6 +4,7 @@ import {
     cellsBetween,
     chartView,
     chartWeeks,
+    weeksBetween,
     weekAverages,
     hasPlan,
     normalizeWeek,
@@ -197,9 +198,16 @@ describe('chartWeeks', () => {
 describe('chartView', () => {
     const weeks = Array.from({ length: 100 }, (_, i) => ({ weekStart: addWeeks('2026-01-05', i) }));
 
-    it('shows the current week a third in', () => {
-        // 2026-11-23 is week 46: 8 weeks before it.
-        expect(chartView(weeks, '2026-11-23', 25)).toEqual({ min: 38, max: 62 });
+    it('shows the current week a third in, with no more weeks after it than are loaded at first', () => {
+        // 2026-11-23 is week 46: 9 weeks before it, 15 after (CHART_WEEKS_AHEAD).
+        expect(chartView(weeks, '2026-11-23', 25)).toEqual({ min: 37, max: 61 });
+        // Phones: 4 before, 7 after.
+        expect(chartView(weeks, '2026-11-23', 12)).toEqual({ min: 42, max: 53 });
+    });
+
+    it('counts the weeks from one Monday to another', () => {
+        expect(weeksBetween('2026-11-23', '2027-01-04')).toBe(6);
+        expect(weeksBetween('2026-11-23', '2026-11-09')).toBe(-2);
     });
 
     it('stays within the weeks there are', () => {

@@ -69,13 +69,16 @@ export const inputSize = (compact) => (compact ? '' : ' is-small');
 
 // The chart (Plan and Progress pages) loads 10 weeks before the current one and 15 after it, then 10 more
 // before or 15 more after whenever it is panned or zoomed to its first or last weeks (useChartWeeks()).
-// It shows 25 of them (12 on phones), the current week a third in, until zoomed or panned.
+// It shows 25 of them (12 on phones) around the current week (see chartView()), until zoomed or panned.
 export const CHART_WEEKS_BEFORE = 10;
 export const CHART_WEEKS_AHEAD = 15;
 export const CHART_LOAD_EARLIER = 10;
 export const CHART_LOAD_LATER = 15;
 export const CHART_VIEW_WEEKS = 25;
 export const CHART_VIEW_WEEKS_COMPACT = 12;
+
+/** The number of weeks from one Monday to another (negative when it is before). */
+export const weeksBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (7 * 86_400_000));
 
 // The 5-week averages: of the week and the 4 before it.
 export const AVERAGE_WEEKS = 5;
@@ -118,11 +121,13 @@ export const chartWeeks = (loaded, latest, currentWeek, shownFrom = null) => {
 };
 
 /**
- * The weeks the chart opens showing (indexes into `weeks`): `count` of them, the current week a third in,
- * within the weeks there are.
+ * The weeks the chart shows until zoomed or panned (indexes into `weeks`): `count` of them, the current week
+ * a third in, but no more than CHART_WEEKS_AHEAD weeks after it (those loaded first: the view doesn't move
+ * when more are loaded); within the weeks there are.
  */
 export const chartView = (weeks, currentWeek, count) => {
     const current = weeks.findIndex((week) => week.weekStart === currentWeek);
-    const start = Math.max(0, Math.min((current < 0 ? weeks.length : current) - Math.floor(count / 3), weeks.length - count));
+    const before = Math.max(Math.floor(count / 3), count - 1 - CHART_WEEKS_AHEAD);
+    const start = Math.max(0, Math.min((current < 0 ? weeks.length : current) - before, weeks.length - count));
     return { min: start, max: Math.min(weeks.length, start + count) - 1 };
 };

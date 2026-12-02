@@ -192,6 +192,19 @@ describe('StravaPlanner', () => {
             expect(dayCell('2026-11-23', 'diff')).toHaveTextContent('-8.4'); // 3.6 - 12
         });
 
+        it('loads later weeks after the last one the chart shows, also when it is the table\'s', async () => {
+            // The chart's own weeks end at 2026-11-16; the table's (WEEKS) at 2026-11-30.
+            mockApi();
+            mockChart(() => json({ weeks: [week('2026-11-09'), week('2026-11-16')] }));
+            await renderPlanner();
+            await waitFor(() => expect(chartWeeks().at(-1)).toBe('2026-11-30'));
+
+            act(() => PlanChart.mock.lastCall[0].onNearEnd());
+
+            // From the week after its own, through 15 weeks after the table's last.
+            expect(fetchMock).toHaveBeenLastCalledWith('/api/strava/plans?from=2026-11-23&weeks=17', expect.anything());
+        });
+
         it('shows the weeks of the table when the others cannot be loaded', async () => {
             mockApi();
             mockChart(() => json({ error: 'offline' }, 500));

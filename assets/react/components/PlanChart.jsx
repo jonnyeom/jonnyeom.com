@@ -96,6 +96,8 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', o
     const shownWeeksRef = useRef([]);
     // The latest onNearStart and onNearEnd, for the chart's handlers (the chart is made once).
     const nearEdgeRef = useRef({});
+    // Reset is under way: its zoom goes through the view it was zoomed from, not to an edge.
+    const resettingRef = useRef(false);
     useEffect(() => {
         nearEdgeRef.current = { onNearStart, onNearEnd };
     });
@@ -110,7 +112,9 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', o
             hideTooltip(chart);
             chart.update('none');
             setZoomed(chart.isZoomedOrPanned());
-            loadAtEdges(chart, nearEdgeRef.current);
+            if (!resettingRef.current) {
+                loadAtEdges(chart, nearEdgeRef.current);
+            }
         };
         chartRef.current = new Chart(canvasRef.current, {
             type: 'bar',
@@ -237,7 +241,12 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', o
     // first zoomed from, which may be of other weeks since).
     const reset = () => {
         const chart = chartRef.current;
-        chart.resetZoom('none');
+        resettingRef.current = true;
+        try {
+            chart.resetZoom('none');
+        } finally {
+            resettingRef.current = false;
+        }
         Object.assign(chart.options.scales.x, chartView(shownWeeksRef.current, currentWeek, viewWeeks));
         chart.update('none');
         setZoomed(false);

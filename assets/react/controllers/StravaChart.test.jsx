@@ -65,6 +65,28 @@ describe('StravaChart', () => {
         expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-09-28&weeks=15`, expect.anything());
     });
 
+    it('loads no more weeks while reloading (the reload would replace them)', async () => {
+        let answerReload;
+        const fetchMock = vi.fn(() => json(weeks('2026-09-28')))
+            .mockReturnValueOnce(json(weeks('2026-09-14')))
+            .mockReturnValueOnce(new Promise((resolve) => {
+                answerReload = resolve;
+            }));
+        vi.stubGlobal('fetch', fetchMock);
+        render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14']));
+
+        await refreshed();
+        act(() => PlanChart.mock.lastCall[0].onNearStart());
+        act(() => PlanChart.mock.lastCall[0].onNearEnd());
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        await act(async () => answerReload(await json(weeks('2026-09-14', '2026-09-21'))));
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
+        act(() => PlanChart.mock.lastCall[0].onNearEnd());
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
     it('reloads the weeks loaded so far', async () => {
         const fetchMock = vi.fn((url) => (url === FIRST
             ? json(weeks('2026-08-17', '2026-11-23'))

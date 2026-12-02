@@ -126,17 +126,8 @@ test('fits the grid in the page without scrolling sideways', async ({ page }) =>
 });
 
 test('zooms the chart with Ctrl + scroll and its keys, and resets it', async ({ page }) => {
-    // 12 weeks in the chart: room to zoom in. Up to 3 weeks from now: plan.spec.js uses the latest weeks.
-    const { currentWeek } = await (await page.request.get('/api/strava/plans')).json();
-    for (let i = -8; i <= 3; i++) {
-        const response = await page.request.put(`/api/strava/plans/${addWeeks(currentWeek, i)}`, {
-            data: { days: { Sat: { Run: 6 } }, notes: null },
-        });
-        expect(response.ok()).toBe(true);
-    }
-    await page.reload();
+    // It shows 25 of the 26 weeks it loads first: room to zoom in.
     const chart = page.locator('.strava-weekly-chart');
-    await expect(page.locator('.ag-center-cols-container .ag-row').first()).toBeVisible();
     const reset = page.getByRole('button', { name: 'Reset zoom' });
     const box = await chart.boundingBox();
     await expect(reset).toHaveCount(0);
@@ -156,8 +147,13 @@ test('zooms the chart with Ctrl + scroll and its keys, and resets it', async ({ 
     await page.keyboard.up('Control');
     await expect(reset).toBeVisible();
 
+    // Reset loads no weeks (its view isn't an edge of the chart's weeks).
+    const requests = [];
+    page.on('request', (request) => request.url().includes('/api/strava/plans?') && requests.push(request.url()));
     await reset.click();
     await expect(reset).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(requests).toEqual([]);
 
     // The keys: + zooms in, 0 resets.
     await chart.focus();
@@ -173,8 +169,15 @@ const weeksFrom = (from, count) => `/api/strava/plans?from=${from}&weeks=${count
 test('loads more weeks when the chart is panned to its first or last weeks', async ({ page }) => {
     const { currentWeek } = await (await page.request.get('/api/strava/plans')).json();
     const chart = page.locator('.strava-weekly-chart');
+    // The number of weeks the chart has (its canvas's label says).
+    const shownWeeks = () => chart.locator('canvas').getAttribute('aria-label').then((label) => Number(label.match(/for (\d+) weeks/)[1]));
     const requested = [];
-    page.on('response', (response) => response.ok() && requested.push(new URL(response.url()).pathname + new URL(response.url()).search));
+    page.on('response', (response) => {
+        const url = new URL(response.url());
+        if (response.ok()) {
+            requested.push(url.pathname + url.search);
+        }
+    });
     // Presses the key until the weeks are loaded: each press pans the chart by a fifth of its width.
     const panUntilLoaded = async (key, url) => {
         await chart.focus();
@@ -185,12 +188,18 @@ test('loads more weeks when the chart is panned to its first or last weeks', asy
         await expect.poll(() => requested).toContain(url);
     };
 
-    // It loaded 10 weeks before the current one to 15 after (and 4 more before, for the averages).
-    // At its last weeks: the 15 after them, then 15 more.
-    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 16), 15));
-    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 31), 15));
+    // At first: 10 weeks before the current one to 15 after (and 4 more before, only for the averages).
+    await expect.poll(shownWeeks).toBe(26);
 
-    // At its first weeks: the 10 before them (and their 4 before, for the averages), then 10 more.
-    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -24), 10));
+    // At its last weeks: the 15 after them, then 15 more. Its view also starts 1 week from its first
+    // week: the first pan loads 10 earlier weeks too.
+    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 16), 15));
+    expect(requested).toContain(weeksFrom(addWeeks(currentWeek, -24), 10));
+    await expect.poll(shownWeeks).toBe(26 + 15 + 10);
+    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 31), 15));
+    await expect.poll(shownWeeks).toBe(26 + 15 + 10 + 15);
+
+    // At its first weeks: 10 more before them (and their 4 before).
     await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -34), 10));
+    await expect.poll(shownWeeks).toBe(26 + 15 + 10 + 15 + 10);
 });

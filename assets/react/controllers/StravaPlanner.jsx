@@ -734,7 +734,8 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
                 weeks={shownChartWeeks}
                 currentWeek={currentWeek}
                 onNearStart={loadEarlierChartWeeks}
-                onNearEnd={loadLaterChartWeeks}
+                // The table may have later weeks than the chart's own: more after those.
+                onNearEnd={() => loadLaterChartWeeks(shownChartWeeks.at(-1)?.weekStart ?? null)}
             />
         </div>
     );
