@@ -28,8 +28,8 @@ Tooltip.positioners.top = function top(items) {
     return { x: position.x, y: this.chart.chartArea.top, yAlign: 'top' };
 };
 
-// The miles axis goes up to at least this (further for a week with more), so its scale stays the same
-// while the chart pans and zooms.
+// The miles axis goes up to at least this, higher only while a week with more is in view: its scale
+// mostly stays the same while the chart pans and zooms.
 const Y_MAX = 60;
 
 // Zooming in no further than this many weeks.
@@ -232,7 +232,8 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
         if (!zoomedIn && weeks.length > 0) {
             Object.assign(x, chartView(weeks, currentWeek, viewWeeks));
         }
-        chart.update();
+        // Without animation: the weeks change as they are loaded (also while panning) and edited.
+        chart.update('none');
         if (zoomedIn) {
             const anchor = Math.min(Math.max(Math.round(x.min), 0), previous.length - 1);
             const now = weeks.findIndex((week) => week.weekStart === previous[anchor]?.weekStart);
