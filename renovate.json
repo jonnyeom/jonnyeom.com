@@ -17,6 +17,9 @@
     "timezone": "America/New_York",
     "rangeStrategy": "bump",
     "platformAutomerge": false,
+    "constraints": {
+        "php": "8.5.*"
+    },
     "automergeType": "branch",
     "minimumReleaseAge": "7 days",
     "packageRules": [
@@ -81,9 +84,10 @@
             ]
         },
         {
-            "description": "The npm @symfony/ux-* packages must match the composer symfony/ux-* versions, so update them together",
+            "description": "The npm @symfony/ux-* packages must match the composer symfony/ux-* versions, so update them together. Flex's package.json sync is off (composer.json), so a new UX package needs a manual pnpm add and an assets/controllers.json entry",
             "groupName": "symfony ux packages",
             "groupSlug": "symfony-ux",
+            "separateMinorPatch": false,
             "matchPackageNames": [
                 "symfony/ux-*",
                 "@symfony/ux-*"
