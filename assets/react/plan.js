@@ -28,6 +28,9 @@ export const weekLabel = (weekStart) => {
     return `${Number(month)}.${day}`;
 };
 
+// With the year: "2026-09-14" -> "9.14.2026" (e.g. the chart's tooltip).
+export const weekLabelWithYear = (weekStart) => `${weekLabel(weekStart)}.${weekStart.slice(0, 4)}`;
+
 export const relativeMiles = (sports) =>
     SPORTS.reduce((total, sport) => total + (Number(sports?.[sport.type]) || 0) * sport.factor, 0);
 

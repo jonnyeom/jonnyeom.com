@@ -12,7 +12,7 @@ import {
 } from 'chart.js';
 import zoomPlugin from 'chartjs-plugin-zoom';
 import React, { useEffect, useRef, useState } from 'react';
-import { CHART_VIEW_WEEKS, CHART_VIEW_WEEKS_COMPACT, chartView, round1, weekLabel, weekTotal } from '../plan.js';
+import { CHART_VIEW_WEEKS, CHART_VIEW_WEEKS_COMPACT, chartView, round1, weekLabel, weekLabelWithYear, weekTotal } from '../plan.js';
 import useMediaQuery from './useMediaQuery.js';
 
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip, zoomPlugin);
@@ -223,6 +223,8 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
         chart.options.scales.x.ticks.font = (context) => ({ weight: context.tick?.value === currentIndex ? 'bold' : 'normal' });
         chart.options.plugins.zoom.limits.x.max = Math.max(weeks.length - 1, 0);
         chart.options.scales.y.suggestedMax = yMax;
+        // The axis labels the weeks without their year; the tooltip with it.
+        chart.options.plugins.tooltip.callbacks.title = (items) => (items.length > 0 ? weekLabelWithYear(weeks[items[0].dataIndex].weekStart) : '');
 
         // The view: viewWeeks weeks around the current one, again for each change of the weeks (e.g. older
         // stats loaded), until zoomed or panned. Then on the same weeks, also when weeks are added or

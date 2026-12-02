@@ -13,6 +13,7 @@ import {
     round1,
     sameSports,
     weekLabel,
+    weekLabelWithYear,
     weekTotal,
     withDay,
 } from './plan.js';
@@ -52,6 +53,8 @@ describe('weeks', () => {
     it('labels a week like the stats table', () => {
         expect(weekLabel('2026-11-23')).toBe('11.23');
         expect(weekLabel('2027-01-04')).toBe('1.04');
+        expect(weekLabelWithYear('2026-09-14')).toBe('9.14.2026');
+        expect(weekLabelWithYear('2027-01-04')).toBe('1.04.2027');
     });
 
     it('adds weeks across months and years', () => {
