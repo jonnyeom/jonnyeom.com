@@ -83,10 +83,10 @@ const AVERAGE_COLORS = {
     dark: { actual: '#9cc4f8', planned: '#5fd6a6' },
 };
 
-const legend = (averageColors, planLabel) => [
-    { label: planLabel, color: COLOR_PLAN },
+const legend = (averageColors) => [
+    { label: 'Plan', color: COLOR_PLAN },
     { label: 'Actual', color: COLOR_ACTUAL },
-    { label: `${planLabel} 5 wk avg`, color: averageColors.planned, line: 'dashed' },
+    { label: 'Plan 5 wk avg', color: averageColors.planned, line: 'dashed' },
     { label: 'Actual 5 wk avg', color: averageColors.actual, line: 'solid' },
 ];
 
@@ -103,12 +103,11 @@ const BAR = {
  * the Plan and Progress pages. Shows 25 weeks (12 on phones), the current week a third in, until zoomed
  * (pinch, Ctrl + scroll or a trackpad's pinch, + and -) or panned (drag, arrow keys).
  *
- * Props: weeks (oldest first, from chartWeeks()), currentWeek, planLabel (of the planned miles, "Planned"
- * by default), yMax (the miles axis goes up to at least this, Y_MAX by default), onNearStart / onNearEnd
+ * Props: weeks (oldest first, from chartWeeks()), currentWeek, yMax (the miles axis goes up to at least this, Y_MAX by default), onNearStart / onNearEnd
  * (called with the number of weeks in view when panned or zoomed to the first or last weeks, to load
  * more).
  */
-export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', yMax = Y_MAX, onNearStart, onNearEnd }) {
+export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStart, onNearEnd }) {
     const canvasRef = useRef(null);
     const chartRef = useRef(null);
     // The weeks shown last: a zoomed view stays on its weeks when weeks are added or removed before them.
@@ -201,7 +200,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
             datasets: [
                 {
                     type: 'line',
-                    label: `${planLabel} 5 wk avg`,
+                    label: 'Plan 5 wk avg',
                     data: weeks.map((week) => week.plannedAverage ?? null),
                     borderColor: averageColors.planned,
                     backgroundColor: averageColors.planned,
@@ -225,7 +224,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
                     order: 1,
                 },
                 {
-                    label: planLabel,
+                    label: 'Plan',
                     data: weeks.map((week) => round1(weekTotal(week.days)) || null),
                     backgroundColor: COLOR_PLAN,
                     order: 2,
@@ -279,7 +278,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
                 chart.zoomScale('x', { min: x.min + now - anchor, max: x.max + now - anchor }, 'none');
             }
         }
-    }, [weeks, currentWeek, averageColors, planLabel, viewWeeks, yMax]);
+    }, [weeks, currentWeek, averageColors, viewWeeks, yMax]);
 
     // Back to viewWeeks weeks around the current one (the zoom's own reset goes back to the view it was
     // first zoomed from, which may be of other weeks since).
@@ -329,7 +328,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
                         Reset zoom
                     </button>
                 )}
-                {legend(averageColors, planLabel).map(({ label: name, color, line }) => (
+                {legend(averageColors).map(({ label: name, color, line }) => (
                     <span key={name} className="is-flex is-align-items-center" style={{ gap: '0.375rem' }}>
                         <span
                             aria-hidden="true"
@@ -353,7 +352,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
                     ref={canvasRef}
                     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- Chart.js draws on a canvas; role="img" + aria-label describes it.
                     role="img"
-                    aria-label={`${planLabel} and actual weekly miles and their 5-week averages for ${weeks.length} weeks. The table below lists the values.`}
+                    aria-label={`Planned and actual weekly miles and their 5-week averages for ${weeks.length} weeks. The table below lists the values.`}
                 />
             </section>
         </>

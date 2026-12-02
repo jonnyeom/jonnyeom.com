@@ -24,12 +24,10 @@ export default function StravaChart({ apiUrl, currentWeek }) {
         [loaded, currentWeek, shownFrom],
     );
 
-    // "Plan", short next to "Actual" in the legend.
     return (
         <PlanChart
             weeks={weeks}
             currentWeek={currentWeek}
-            planLabel="Plan"
             onNearStart={loadEarlier}
             onNearEnd={loadLater}
         />

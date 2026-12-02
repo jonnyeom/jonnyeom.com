@@ -22,13 +22,13 @@ const refreshed = () => act(() => {
 });
 
 describe('StravaChart', () => {
-    it('shows the weeks around the current one, the planned miles as "Plan"', async () => {
+    it('shows the weeks around the current one', async () => {
         const fetchMock = vi.fn(() => json(weeks('2026-11-16', '2026-11-23')));
         vi.stubGlobal('fetch', fetchMock);
 
         render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
 
-        expect(PlanChart.mock.lastCall[0]).toMatchObject({ weeks: [], currentWeek: '2026-11-23', planLabel: 'Plan' });
+        expect(PlanChart.mock.lastCall[0]).toMatchObject({ weeks: [], currentWeek: '2026-11-23' });
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-16', '2026-11-23']));
         expect(fetchMock).toHaveBeenCalledWith(FIRST, expect.anything());
     });
