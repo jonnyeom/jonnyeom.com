@@ -13,3 +13,13 @@ for (const [name, path] of [['Progress', '/strava'], ['Plan', '/strava/plan']]) 
         await expect.poll(overflow).toBeLessThanOrEqual(0);
     });
 }
+
+test('a vertical swipe over the chart scrolls the page on a phone', async ({ page, context, baseURL }) => {
+    await context.route((url) => url.origin !== baseURL, (route) => route.abort());
+    await page.goto('/strava');
+    const canvas = page.locator('.strava-weekly-chart canvas');
+    await expect(canvas).toBeVisible();
+
+    // The zoom takes horizontal drags and pinches only; vertical ones are the browser's (the page scrolls).
+    await expect.poll(() => canvas.evaluate((element) => getComputedStyle(element).touchAction)).toBe('pan-y');
+});

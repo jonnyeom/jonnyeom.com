@@ -31,6 +31,13 @@ Tooltip.positioners.top = function top(items) {
 // Zooming in no further than this many weeks.
 const MIN_VIEW_WEEKS = 4;
 
+// The tooltip would stay at its week's old place when the chart pans or zooms: hidden then (the next hover
+// or tap shows it again).
+const hideTooltip = (chart) => {
+    chart.setActiveElements([]);
+    chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+};
+
 // Validated for contrast and colorblind separation on both the light and dark page backgrounds.
 const COLOR_ACTUAL = '#3987e5';
 const COLOR_PLAN = '#199e70';
@@ -61,8 +68,8 @@ const BAR = {
 
 /**
  * Planned vs actual weekly miles (columns) and their 5-week averages (lines), oldest first: the chart of
- * the Plan and Progress pages. Opens showing 25 weeks (12 on phones), the current week a third in; zooms
- * (pinch, Ctrl/⌘ + scroll, + and -) and pans (drag, arrow keys) to the others.
+ * the Plan and Progress pages. Shows 25 weeks (12 on phones), the current week a third in, until zoomed
+ * (pinch, Ctrl + scroll or a trackpad's pinch, + and -) or panned (drag, arrow keys).
  *
  * Props: weeks (oldest first, from chartWeeks()), currentWeek, planLabel (of the planned miles, "Planned"
  * by default).
@@ -70,21 +77,17 @@ const BAR = {
 export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' }) {
     const canvasRef = useRef(null);
     const chartRef = useRef(null);
-    const viewSetRef = useRef(false);
+    // The weeks shown last: a zoomed view stays on its weeks when weeks are added or removed before them.
+    const shownWeeksRef = useRef([]);
     // Zoomed or panned from the view it opened with: Reset shows.
     const [zoomed, setZoomed] = useState(false);
     const averageColors = AVERAGE_COLORS[useMediaQuery('(prefers-color-scheme: dark)') ? 'dark' : 'light'];
     const viewWeeks = useMediaQuery('(max-width: 768px)') ? CHART_VIEW_WEEKS_COMPACT : CHART_VIEW_WEEKS;
 
     useEffect(() => {
-        // The tooltip would stay at its week's old place: hidden while panning or zooming, and after (the
-        // next hover or tap shows it again).
-        const hideTooltip = ({ chart }) => {
-            chart.setActiveElements([]);
-            chart.tooltip.setActiveElements([], { x: 0, y: 0 });
-        };
+        const onPanOrZoomStart = ({ chart }) => hideTooltip(chart);
         const onViewChanged = ({ chart }) => {
-            hideTooltip({ chart });
+            hideTooltip(chart);
             chart.update('none');
             setZoomed(chart.isZoomedOrPanned());
         };
@@ -101,13 +104,13 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' })
                     // Drawn in HTML above the chart.
                     legend: { display: false },
                     zoom: {
-                        pan: { enabled: true, mode: 'x', onPanStart: hideTooltip, onPanComplete: onViewChanged },
+                        pan: { enabled: true, mode: 'x', onPanStart: onPanOrZoomStart, onPanComplete: onViewChanged },
                         zoom: {
                             mode: 'x',
-                            // Ctrl/⌘: scrolling the page over the chart still scrolls it (a trackpad's pinch sends Ctrl).
+                            // Ctrl: scrolling the page over the chart still scrolls it (a trackpad's pinch sends Ctrl).
                             wheel: { enabled: true, modifierKey: 'ctrl' },
                             pinch: { enabled: true },
-                            onZoomStart: hideTooltip,
+                            onZoomStart: onPanOrZoomStart,
                             onZoomComplete: onViewChanged,
                         },
                         // The weeks there are (max set with the data), at least MIN_VIEW_WEEKS in view.
@@ -138,6 +141,8 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' })
 
     useEffect(() => {
         const chart = chartRef.current;
+        // Before the new weeks are in (it compares the scale with the zoom's).
+        const zoomedIn = weeks.length > 0 && chart.isZoomedOrPanned();
         chart.data = {
             labels: weeks.map((week) => weekLabel(week.weekStart)),
             datasets: [
@@ -187,21 +192,37 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' })
         chart.options.scales.x.ticks.font = (context) => ({ weight: context.tick?.value === currentIndex ? 'bold' : 'normal' });
         chart.options.plugins.zoom.limits.x.max = Math.max(weeks.length - 1, 0);
 
-        // Opens showing viewWeeks weeks around the current one; then the view is the zoom's (kept when the
-        // weeks change, e.g. a week of the plan is edited).
-        if (!viewSetRef.current && weeks.length > 0) {
-            viewSetRef.current = true;
-            Object.assign(chart.options.scales.x, chartView(weeks, currentWeek, viewWeeks));
+        // The view: viewWeeks weeks around the current one, again for each change of the weeks (e.g. older
+        // stats loaded), until zoomed or panned. Then on the same weeks, also when weeks are added or
+        // removed before them: the scale's min and max are indexes. Moved through the zoom (zoomScale()),
+        // which keeps its view only while the scale has the min and max it gave it.
+        const previous = shownWeeksRef.current;
+        shownWeeksRef.current = weeks;
+        const x = chart.options.scales.x;
+        if (!zoomedIn && weeks.length > 0) {
+            Object.assign(x, chartView(weeks, currentWeek, viewWeeks));
         }
         chart.update();
+        if (zoomedIn) {
+            const anchor = Math.min(Math.max(Math.round(x.min), 0), previous.length - 1);
+            const now = weeks.findIndex((week) => week.weekStart === previous[anchor]?.weekStart);
+            if (now >= 0 && now !== anchor) {
+                chart.zoomScale('x', { min: x.min + now - anchor, max: x.max + now - anchor }, 'none');
+            }
+        }
     }, [weeks, currentWeek, averageColors, planLabel, viewWeeks]);
 
+    // Back to viewWeeks weeks around the current one (the zoom's own reset goes back to the view it was
+    // first zoomed from, which may be of other weeks since).
     const reset = () => {
-        chartRef.current.resetZoom();
+        const chart = chartRef.current;
+        chart.resetZoom('none');
+        Object.assign(chart.options.scales.x, chartView(shownWeeksRef.current, currentWeek, viewWeeks));
+        chart.update('none');
         setZoomed(false);
     };
 
-    // Arrow keys pan, + and - zoom, 0 resets.
+    // Arrow keys pan, + and - zoom, 0 resets. Not with Ctrl, ⌘ or Alt: e.g. Ctrl/⌘ + zooms the page.
     const onKeyDown = (event) => {
         const chart = chartRef.current;
         const actions = {
@@ -210,10 +231,16 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' })
             '+': () => chart.zoom(1.25),
             '=': () => chart.zoom(1.25),
             '-': () => chart.zoom(0.8),
-            0: () => chart.resetZoom(),
         };
-        if (actions[event.key]) {
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+        if (event.key === '0') {
             event.preventDefault();
+            reset();
+        } else if (actions[event.key]) {
+            event.preventDefault();
+            hideTooltip(chart);
             actions[event.key]();
             setZoomed(chart.isZoomedOrPanned());
         }
