@@ -21,7 +21,7 @@
         "bulma": "^1.0.4",
         "chart.js": "^4.6.2",
         "chartjs-plugin-zoom": "3.0.2",
-        "highlight.js": "^11.11.1"
+        "highlight.js": "^11.11.2"
     },
     "devDependencies": {
         "@hotwired/stimulus": "3.2.2",
