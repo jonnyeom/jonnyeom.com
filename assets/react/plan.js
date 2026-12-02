@@ -120,22 +120,3 @@ export const chartWeeks = (loaded, latest, currentWeek) => {
         .filter((week) => week.weekStart >= first && week.weekStart <= last)
         .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
 };
-
-/**
- * The week's notes as tooltip lines of up to `length` characters (longer words are split), cut off with "…"
- * after `count` lines, so the tooltip stays in the chart.
- */
-export const noteLines = (notes, { length = 36, count = 5 } = {}) => {
-    const words = (notes ?? '').split(/\s+/).filter(Boolean)
-        .flatMap((word) => word.match(new RegExp(`.{1,${length}}`, 'gu')));
-    const lines = [];
-    for (const word of words) {
-        const last = lines.length - 1;
-        if (last >= 0 && lines[last].length + 1 + word.length <= length) {
-            lines[last] += ` ${word}`;
-        } else {
-            lines.push(word);
-        }
-    }
-    return lines.length > count ? [...lines.slice(0, count - 1), `${lines[count - 1]}…`] : lines;
-};
