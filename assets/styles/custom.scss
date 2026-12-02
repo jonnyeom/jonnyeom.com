@@ -196,8 +196,9 @@ h6:hover .heading-permalink,
   color: #898781;
 }
 
-// Plan page, phones: less side padding, so the days, Plan and Actual fit.
-.strava-plan-section {
+// Plan and Progress pages, phones: less side padding, so the Plan page's days, Plan and Actual fit (and
+// both pages are as wide).
+.strava-section {
   @media (max-width: 768px) {
     padding-left: 0.75rem;
     padding-right: 0.75rem;
