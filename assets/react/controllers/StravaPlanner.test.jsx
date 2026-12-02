@@ -20,14 +20,14 @@ const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify
 
 let fetchMock;
 
-const mockApi = ({ editable = true } = {}) => {
+const mockApi = () => {
     fetchMock = vi.fn((url, options = {}) => {
         if (options.method === 'PUT') {
             const weekStart = url.split('/').pop();
             const body = JSON.parse(options.body);
             return json({ ...WEEKS.find((w) => w.weekStart === weekStart), days: body.days, notes: body.notes });
         }
-        return json({ currentWeek: '2026-11-23', editable, weeks: WEEKS });
+        return json({ currentWeek: '2026-11-23', weeks: WEEKS });
     });
     vi.stubGlobal('fetch', fetchMock);
 };
@@ -102,19 +102,19 @@ const importFile = () => fireEvent.change(document.querySelector('input[type="fi
     target: { files: [{ name: 'plan.csv', text: () => Promise.resolve('csv') }] },
 });
 
-// Not editable, and 2026-11-23 has these notes.
+// 2026-11-23 has these notes.
 const withNotes = (notes) => {
-    mockApi({ editable: false });
+    mockApi();
     const respond = fetchMock.getMockImplementation();
     fetchMock.mockImplementation((url, options) => (url === '/api/strava/plans'
-        ? json({ currentWeek: '2026-11-23', editable: false, weeks: [WEEKS[0], { ...WEEKS[1], notes }, WEEKS[2]] })
+        ? json({ currentWeek: '2026-11-23', weeks: [WEEKS[0], { ...WEEKS[1], notes }, WEEKS[2]] })
         : respond(url, options)));
 };
 
 const header = (colId) => document.querySelector(`.ag-header-cell[col-id="${colId}"]`);
 
 const renderPlanner = async () => {
-    render(<StravaPlanner apiUrl="/api/strava/plans" connectUrl="/strava/connect/entry" />);
+    render(<StravaPlanner apiUrl="/api/strava/plans" />);
     await waitFor(() => expect(weekCell('2026-11-16')).not.toBeNull());
 };
 
@@ -182,7 +182,7 @@ describe('StravaPlanner', () => {
             // The current week, in progress: 1 mile run so far.
             const weeks = [WEEKS[0], week('2026-11-23', { Wed: { Run: 4 } }, null, { totalMiles: 1, fiveWeekAverage: 3 }), WEEKS[2]];
             const range = Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i)).map((start) => week(start));
-            fetchMock = vi.fn((url) => json(url === CHART_URL ? { weeks: range } : { currentWeek: '2026-11-23', editable: true, weeks }));
+            fetchMock = vi.fn((url) => json(url === CHART_URL ? { weeks: range } : { currentWeek: '2026-11-23', weeks }));
             vi.stubGlobal('fetch', fetchMock);
             await renderPlanner();
 
@@ -218,7 +218,7 @@ describe('StravaPlanner', () => {
         it('loads at once with the current week of the page, without a spinner', async () => {
             mockApi();
             fetchMock.mockImplementation((url) => (url === CHART_URL ? json({ weeks: LOADED }) : new Promise(() => {})));
-            const { container } = render(<StravaPlanner apiUrl="/api/strava/plans" connectUrl="/strava/connect/entry" currentWeek="2026-11-23" />);
+            const { container } = render(<StravaPlanner apiUrl="/api/strava/plans" currentWeek="2026-11-23" />);
 
             // From 10 weeks before the current one.
             await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-09', '2026-11-16']));
@@ -270,21 +270,6 @@ describe('StravaPlanner', () => {
             expect(await screen.findByRole('dialog', { name: 'Notes 11.23' })).toHaveTextContent('Easy week');
         });
 
-        it('shows them on phones when the week is tapped, without editing', async () => {
-            const matchMedia = window.matchMedia;
-            window.matchMedia = (media) => ({ ...matchMedia(media), matches: media !== '(prefers-color-scheme: dark)' });
-            try {
-                withNotes('Easy week');
-                await renderPlanner();
-
-                fireEvent.click(weekCell('2026-11-23'));
-                const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
-                expect(dialog).toHaveTextContent('Easy week');
-            } finally {
-                window.matchMedia = matchMedia;
-            }
-        });
-
         it('opens nothing for a week without notes', async () => {
             withNotes('Easy week');
             await renderPlanner();
@@ -332,7 +317,7 @@ describe('StravaPlanner', () => {
         await renderPlanner();
         fetchMock.mockImplementation((url, options = {}) => (options.method === 'PUT'
             ? json({ error: 'Run miles on Tue must be between 0 and 300.' }, 422)
-            : json({ currentWeek: '2026-11-23', editable: true, weeks: WEEKS })));
+            : json({ currentWeek: '2026-11-23', weeks: WEEKS })));
 
         tap(dayCell('2026-11-30', 'Tue'));
         fireEvent.change(await screen.findByLabelText('Run'), { target: { value: '5' } });
@@ -850,21 +835,6 @@ describe('StravaPlanner', () => {
 
         expect(window.confirm).not.toHaveBeenCalled();
         expect(puts().filter(([url]) => url.endsWith('2026-11-23'))).toEqual([]);
-    });
-
-    it('is read-only without a Strava connection', async () => {
-        mockApi({ editable: false });
-        await renderPlanner();
-
-        expect(screen.getByRole('link', { name: 'Connect to edit' })).toHaveAttribute('href', '/strava/connect/entry');
-        expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('link', { name: 'Example import' })).not.toBeInTheDocument();
-
-        expect(fillHandle('2026-11-16', 'Mon')).toBeNull();
-        tap(weekCell('2026-11-16'));
-        tap(dayCell('2026-11-16', 'Mon'));
-        expect(screen.queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument();
-        expect(screen.queryByLabelText('Run')).not.toBeInTheDocument();
     });
 
     it('exports the weeks shown', async () => {

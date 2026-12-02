@@ -12,6 +12,7 @@ use App\Service\Strava\StravaDataProvider;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -34,6 +35,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
         $this->stravaDataProvider
             ->expects($this->once())
             ->method('refreshLatestStats')
+            ->with(12345)
             ->willReturn([$thisWeek, new WeeklyStat('2026-11-16')]);
 
         $tester = $this->runCommand('12345');
@@ -61,29 +63,68 @@ final class StravaRefreshStatsCommandTest extends TestCase
         $tester = $this->runCommand('');
 
         self::assertSame(Command::FAILURE, $tester->getStatusCode());
-        self::assertStringContainsString('STRAVA_ATHLETE_ID is not set', $tester->getDisplay());
+        self::assertStringContainsString('STRAVA_ATHLETE_IDS is not set', $tester->getDisplay());
     }
 
-    public function testFailsWhenNoTokenIsStored(): void
+    public function testRefreshesEveryAllowedAthlete(): void
     {
-        $this->stravaDataProvider->method('refreshLatestStats')->willThrowException(new AccessTokenMissing());
+        $this->stravaDataProvider
+            ->expects($this->exactly(2))
+            ->method('refreshLatestStats')
+            ->willReturnMap([[12345, [new WeeklyStat('2026-11-23')]], [67890, [new WeeklyStat('2026-11-23')]]]);
 
-        $tester = $this->runCommand('12345');
+        $tester = $this->runCommand('12345,67890');
 
-        self::assertSame(Command::FAILURE, $tester->getStatusCode());
-        self::assertStringContainsString('No Strava token is stored', $tester->getDisplay());
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertStringContainsString('for athlete 12345', $tester->getDisplay());
+        self::assertStringContainsString('for athlete 67890', $tester->getDisplay());
     }
 
-    public function testFailsWhenStravaRejectsTheToken(): void
+    public function testSkipsAnAthleteWhoNeverConnected(): void
     {
         $this->stravaDataProvider
             ->method('refreshLatestStats')
-            ->willThrowException(new IdentityProviderException('Bad Request', 400, []));
+            ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
+                ? throw new AccessTokenMissing()
+                : [new WeeklyStat('2026-11-23')]);
 
-        $tester = $this->runCommand('12345');
+        $tester = $this->runCommand('12345,67890');
+
+        self::assertSame(Command::SUCCESS, $tester->getStatusCode());
+        self::assertStringContainsString('No Strava token is stored for athlete 12345', $tester->getDisplay());
+        self::assertStringContainsString('for athlete 67890', $tester->getDisplay());
+    }
+
+    public function testFailsWhenStravaRejectsATokenButRefreshesTheOthers(): void
+    {
+        $this->stravaDataProvider
+            ->expects($this->exactly(2))
+            ->method('refreshLatestStats')
+            ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
+                ? throw new IdentityProviderException('Bad Request', 400, [])
+                : [new WeeklyStat('2026-11-23')]);
+
+        $tester = $this->runCommand('12345,67890');
 
         self::assertSame(Command::FAILURE, $tester->getStatusCode());
-        self::assertStringContainsString('Strava rejected the token refresh', $tester->getDisplay());
+        self::assertStringContainsString('Strava rejected the token refresh of athlete 12345', $tester->getDisplay());
+        self::assertStringContainsString('for athlete 67890', $tester->getDisplay());
+    }
+
+    public function testAnyOtherErrorFailsButRefreshesTheOthers(): void
+    {
+        $this->stravaDataProvider
+            ->expects($this->exactly(2))
+            ->method('refreshLatestStats')
+            ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
+                ? throw new RuntimeException('[401] Authorization Error')
+                : [new WeeklyStat('2026-11-23')]);
+
+        $tester = $this->runCommand('12345,67890');
+
+        self::assertSame(Command::FAILURE, $tester->getStatusCode());
+        self::assertStringContainsString('Could not refresh athlete 12345: [401] Authorization Error', $tester->getDisplay());
+        self::assertStringContainsString('for athlete 67890', $tester->getDisplay());
     }
 
     /** @param array<string, mixed> $input */

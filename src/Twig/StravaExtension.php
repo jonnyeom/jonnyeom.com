@@ -16,17 +16,12 @@ final class StravaExtension
     ) {
     }
 
-    /** Whether the visitor is connected to Strava as the allowed athlete. */
+    /** Whether the visitor is connected to Strava as an allowed athlete. */
     #[AsTwigFunction('strava_connected')]
     public function isConnected(): bool
     {
         $request = $this->requestStack->getCurrentRequest();
 
-        // Without a session cookie the visitor can't be connected; don't start a session for them.
-        if ($request === null || ! $request->hasPreviousSession()) {
-            return false;
-        }
-
-        return $this->athleteGuard->isConnected($request->getSession());
+        return $request !== null && $this->athleteGuard->getConnectedAthleteIdFromRequest($request) !== null;
     }
 }

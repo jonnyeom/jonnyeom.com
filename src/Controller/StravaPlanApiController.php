@@ -26,8 +26,9 @@ use function strlen;
 /**
  * JSON API for the weekly mileage plans (Plan page).
  *
- * Reading is public, like the stats page. Writing needs the session to be connected to Strava as the
- * allowed athlete; the session cookie is SameSite=Lax, and writes only accept JSON / CSV bodies.
+ * Private, like the Strava pages: every call (but the example CSV) needs the session to be connected
+ * to Strava as an allowed athlete, and only reads or writes that athlete's plans. The session cookie
+ * is SameSite=Lax, and writes only accept JSON / CSV bodies.
  */
 #[Route('/api/strava/plans', name: 'strava_plan_api_', format: 'json')]
 class StravaPlanApiController extends AbstractController
@@ -57,6 +58,11 @@ class StravaPlanApiController extends AbstractController
     #[Route('', name: 'list', methods: ['GET'])]
     public function list(Request $request): JsonResponse
     {
+        $athleteId = $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
+        if ($athleteId === null) {
+            return $this->notConnected();
+        }
+
         try {
             $from = $this->fromParameter($request);
         } catch (InvalidPlan $e) {
@@ -65,8 +71,7 @@ class StravaPlanApiController extends AbstractController
 
         return $this->json([
             'currentWeek' => WeeklyPlanManager::weekStartOf(new DateTimeImmutable())->format('Y-m-d'),
-            'editable' => $this->isConnected($request),
-            'weeks' => $this->planManager->getWeeks($from, $this->weeksParameter($request)),
+            'weeks' => $this->planManager->getWeeks($athleteId, $from, $this->weeksParameter($request)),
         ]);
     }
 
@@ -74,6 +79,11 @@ class StravaPlanApiController extends AbstractController
     #[Route('.csv', name: 'export', methods: ['GET'], format: 'csv')]
     public function export(Request $request): Response
     {
+        $athleteId = $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
+        if ($athleteId === null) {
+            return $this->notConnected();
+        }
+
         try {
             $from = $this->fromParameter($request);
         } catch (InvalidPlan $e) {
@@ -81,7 +91,7 @@ class StravaPlanApiController extends AbstractController
         }
 
         return $this->csvDownload(
-            $this->planCsv->export($this->planManager->getWeeks($from, $this->weeksParameter($request))),
+            $this->planCsv->export($this->planManager->getWeeks($athleteId, $from, $this->weeksParameter($request))),
             sprintf('strava-plan-%s.csv', $from->format('Y-m-d')),
         );
     }
@@ -108,8 +118,9 @@ class StravaPlanApiController extends AbstractController
     #[Route('/{weekStart}', name: 'update', methods: ['PUT'])]
     public function update(string $weekStart, Request $request): JsonResponse
     {
-        if (! $this->isConnected($request)) {
-            return $this->error('Connect to Strava to edit the plan.', Response::HTTP_FORBIDDEN);
+        $athleteId = $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
+        if ($athleteId === null) {
+            return $this->notConnected();
         }
 
         if ($request->getContentTypeFormat() !== 'json') {
@@ -124,7 +135,7 @@ class StravaPlanApiController extends AbstractController
         }
 
         try {
-            return $this->json($this->planManager->save(WeeklyPlanManager::parseWeekStart($weekStart), $days, $notes));
+            return $this->json($this->planManager->save($athleteId, WeeklyPlanManager::parseWeekStart($weekStart), $days, $notes));
         } catch (InvalidPlan $e) {
             return $this->error($e->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
@@ -138,8 +149,9 @@ class StravaPlanApiController extends AbstractController
     #[Route('/import', name: 'import', methods: ['POST'])]
     public function import(Request $request): JsonResponse
     {
-        if (! $this->isConnected($request)) {
-            return $this->error('Connect to Strava to edit the plan.', Response::HTTP_FORBIDDEN);
+        $athleteId = $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
+        if ($athleteId === null) {
+            return $this->notConnected();
         }
 
         if ($request->getContentTypeFormat() !== 'csv') {
@@ -161,7 +173,7 @@ class StravaPlanApiController extends AbstractController
             return $this->error('The CSV has no weeks.', Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return $this->json(['imported' => $this->planManager->saveMany($plans)]);
+        return $this->json(['imported' => $this->planManager->saveMany($athleteId, $plans)]);
     }
 
     /**
@@ -183,10 +195,9 @@ class StravaPlanApiController extends AbstractController
         return max(1, min(self::MAX_WEEKS, $request->query->getInt('weeks', self::DEFAULT_WEEKS)));
     }
 
-    private function isConnected(Request $request): bool
+    private function notConnected(): JsonResponse
     {
-        // Without a session cookie the visitor can't be connected; don't start a session for them.
-        return $request->hasPreviousSession() && $this->athleteGuard->isConnected($request->getSession());
+        return $this->error('Connect to Strava to use your plan.', Response::HTTP_FORBIDDEN);
     }
 
     private function csvDownload(string $csv, string $filename): Response

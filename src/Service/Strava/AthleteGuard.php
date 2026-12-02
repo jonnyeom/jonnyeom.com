@@ -6,10 +6,17 @@ namespace App\Service\Strava;
 
 use League\OAuth2\Client\Token\AccessTokenInterface;
 use League\OAuth2\Client\Token\ResourceOwnerAccessTokenInterface;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 
+use function array_filter;
+use function array_map;
+use function array_unique;
+use function array_values;
 use function ctype_digit;
+use function explode;
 use function filter_var;
+use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -18,10 +25,11 @@ use function trim;
 use const FILTER_VALIDATE_INT;
 
 /**
- * Restricts the Strava integration to a single athlete (the site owner).
+ * Restricts the Strava integration to an allowlist of athletes, and remembers in the session which
+ * of them is connected. Each athlete only ever sees and edits their own data.
  *
- * The allowed athlete ID comes from the STRAVA_ATHLETE_ID environment variable.
- * If it is empty or not an athlete ID, no athlete is allowed (fail closed).
+ * The allowed athlete IDs come from the STRAVA_ATHLETE_IDS environment variable, comma separated.
+ * Entries that are not an athlete ID are ignored; if none is left, no athlete is allowed (fail closed).
  */
 final readonly class AthleteGuard
 {
@@ -34,28 +42,50 @@ final readonly class AthleteGuard
     /** Session key used before the token moved to the database; only ever removed now. */
     public const string LEGACY_TOKEN_SESSION_KEY = 'access_token';
 
-    private int|null $allowedAthleteId;
+    /** @var list<int> */
+    private array $allowedAthleteIds;
 
-    public function __construct(string $allowedAthleteId)
+    public function __construct(string $allowedAthleteIds)
     {
-        $this->allowedAthleteId = self::parseAthleteId($allowedAthleteId);
+        $this->allowedAthleteIds = array_values(array_unique(array_filter(
+            array_map(self::parseAthleteId(...), explode(',', $allowedAthleteIds)),
+            static fn (int|null $id): bool => $id !== null,
+        )));
     }
 
     public function isAllowed(mixed $athleteId): bool
     {
-        // Sessions from before the ID was an int hold it as a string.
-        return $this->allowedAthleteId !== null && self::parseAthleteId($athleteId) === $this->allowedAthleteId;
+        $athleteId = self::parseAthleteId($athleteId);
+
+        return $athleteId !== null && in_array($athleteId, $this->allowedAthleteIds, true);
     }
 
-    /** Whether the session belongs to the allowed athlete (who completed the Strava login). */
+    /**
+     * The athlete the session is connected as (who completed the Strava login), if still allowed.
+     * Sessions from before the ID was an int hold it as a string.
+     */
+    public function getConnectedAthleteId(SessionInterface $session): int|null
+    {
+        $athleteId = self::parseAthleteId($session->get(self::SESSION_KEY));
+
+        return $this->isAllowed($athleteId) ? $athleteId : null;
+    }
+
+    /** Like getConnectedAthleteId(), but doesn't start a session for a visitor without a session cookie. */
+    public function getConnectedAthleteIdFromRequest(Request $request): int|null
+    {
+        return $request->hasPreviousSession() ? $this->getConnectedAthleteId($request->getSession()) : null;
+    }
+
     public function isConnected(SessionInterface $session): bool
     {
-        return $this->isAllowed($session->get(self::SESSION_KEY));
+        return $this->getConnectedAthleteId($session) !== null;
     }
 
-    public function connect(SessionInterface $session): void
+    /** Call only for an allowed athlete, after their Strava login. */
+    public function connect(SessionInterface $session, int $athleteId): void
     {
-        $session->set(self::SESSION_KEY, $this->allowedAthleteId);
+        $session->set(self::SESSION_KEY, $athleteId);
         $session->remove(self::LEGACY_TOKEN_SESSION_KEY);
     }
 
@@ -65,10 +95,10 @@ final readonly class AthleteGuard
         $session->remove(self::LEGACY_TOKEN_SESSION_KEY);
     }
 
-    /** Null when no athlete is allowed. */
-    public function getAllowedAthleteId(): int|null
+    /** @return list<int> empty when no athlete is allowed */
+    public function getAllowedAthleteIds(): array
     {
-        return $this->allowedAthleteId;
+        return $this->allowedAthleteIds;
     }
 
     /**

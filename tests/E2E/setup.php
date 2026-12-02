@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Prepares the database for the Playwright tests (see e2e/setup.js): Strava's login can't run there,
- * so this stores a session that is already connected as the allowed athlete.
+ * so this stores a session that is already connected as the first allowed athlete.
  */
 
 use App\Service\Strava\AthleteGuard;
@@ -17,7 +17,8 @@ use Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage;
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $databaseUrl  = (string) getenv('DATABASE_URL');
-$athleteGuard = new AthleteGuard((string) getenv('STRAVA_ATHLETE_ID'));
+$athleteGuard = new AthleteGuard((string) getenv('STRAVA_ATHLETE_IDS'));
+$athleteId    = $athleteGuard->getAllowedAthleteIds()[0] ?? throw new RuntimeException('Set STRAVA_ATHLETE_IDS.');
 
 // No cookies or cache headers: there is no HTTP response here. Strict mode would replace our session ID.
 $storage = new NativeSessionStorage(
@@ -26,12 +27,12 @@ $storage = new NativeSessionStorage(
 );
 $session = new Session($storage);
 $session->setId((string) getenv('E2E_SESSION_ID'));
-$athleteGuard->connect($session);
+$athleteGuard->connect($session, $athleteId);
 $session->save();
 
 $dsnParser  = new DsnParser(['postgres' => 'pdo_pgsql', 'postgresql' => 'pdo_pgsql']);
 $connection = DriverManager::getConnection($dsnParser->parse($databaseUrl));
 $connection->executeStatement(
     'DELETE FROM strava_weekly_plan WHERE athlete_id = ?',
-    [$athleteGuard->getAllowedAthleteId()],
+    [$athleteId],
 );

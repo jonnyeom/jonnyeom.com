@@ -12,7 +12,7 @@ Object.assign(process.env, {
     APP_ENV: 'prod',
     APP_DEBUG: '0',
     APP_SECRET: 'e2e',
-    STRAVA_ATHLETE_ID: '12345',
+    STRAVA_ATHLETE_IDS: '12345,67890',
     E2E_SESSION_ID: 'e2esession',
 });
 
