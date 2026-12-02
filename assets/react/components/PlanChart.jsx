@@ -103,9 +103,9 @@ const BAR = {
  * the Plan and Progress pages. Shows 25 weeks (12 on phones), the current week a third in, until zoomed
  * (pinch, Ctrl + scroll or a trackpad's pinch, + and -) or panned (drag, arrow keys).
  *
- * Props: weeks (oldest first, from chartWeeks()), currentWeek, yMax (the miles axis goes up to at least this, Y_MAX by default), onNearStart / onNearEnd
- * (called with the number of weeks in view when panned or zoomed to the first or last weeks, to load
- * more).
+ * Props: weeks (oldest first, from chartWeeks()), currentWeek, yMax (the miles axis goes up to at least
+ * this, Y_MAX by default), onNearStart / onNearEnd (called with the number of weeks in view when panned or
+ * zoomed to the first or last weeks, to load more).
  */
 export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStart, onNearEnd }) {
     const canvasRef = useRef(null);
@@ -126,6 +126,8 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
 
     useEffect(() => {
         const onPanOrZoomStart = ({ chart }) => hideTooltip(chart);
+        // The last view within MAX_VIEW_WEEKS (see onZoom).
+        let lastViewInLimit = null;
         const onViewChanged = ({ chart }) => {
             hideTooltip(chart);
             chart.update('none');
@@ -154,13 +156,15 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
                             wheel: { enabled: true, modifierKey: 'ctrl' },
                             pinch: { enabled: true },
                             onZoomStart: onPanOrZoomStart,
-                            // No further out than MAX_VIEW_WEEKS (the zoom has no such limit of its own).
+                            // No further out than MAX_VIEW_WEEKS (the zoom has no such limit of its own): back to
+                            // the last view within it. (Around the middle, a zoom about the pointer near an edge
+                            // would move the chart sideways at each zoom out.)
                             onZoom: ({ chart }) => {
                                 const { min, max } = chart.scales.x;
-                                if (max - min + 1 > MAX_VIEW_WEEKS) {
-                                    const middle = (min + max) / 2;
-                                    const half = (MAX_VIEW_WEEKS - 1) / 2;
-                                    chart.zoomScale('x', { min: Math.round(middle - half), max: Math.round(middle + half) }, 'none');
+                                if (max - min + 1 <= MAX_VIEW_WEEKS) {
+                                    lastViewInLimit = { min, max };
+                                } else if (lastViewInLimit) {
+                                    chart.zoomScale('x', lastViewInLimit, 'none');
                                 }
                             },
                             onZoomComplete: onViewChanged,
