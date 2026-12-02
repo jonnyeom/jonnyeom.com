@@ -2,6 +2,7 @@
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
     "enabledManagers": [
         "composer",
+        "dockerfile",
         "npm"
     ],
     "extends": [
@@ -81,6 +82,14 @@
             "allowedVersions": "<8.2.0",
             "matchPackageNames": [
                 "symfony/{/,}**"
+            ]
+        },
+        {
+            "description": "Node is pinned in package.json engines (CI reads it from there) and the docker/Dockerfile node image, so update them together",
+            "groupName": "node",
+            "groupSlug": "node",
+            "matchPackageNames": [
+                "node"
             ]
         },
         {
