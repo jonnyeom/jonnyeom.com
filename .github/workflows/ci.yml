@@ -6,11 +6,12 @@ on:
   push:
     branches:
       - master
+      - 'renovate/**'
   pull_request:
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-    cancel-in-progress: true
+    group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+    cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   build:

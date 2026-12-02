@@ -119,6 +119,9 @@
             "allow-contrib": true,
             "require": "8.1.*",
             "docker": true
+        },
+        "symfony/flex": {
+            "synchronize_package_json": false
         }
     }
 }
