@@ -191,15 +191,26 @@ test('loads more weeks when the chart is panned to its first or last weeks', asy
     // At first: 10 weeks before the current one to 15 after (and 4 more before, only for the averages).
     await expect.poll(shownWeeks).toBe(26);
 
-    // At its last weeks: the 15 after them, then 15 more. Its view also starts 1 week from its first
-    // week: the first pan loads 10 earlier weeks too.
-    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 16), 15));
-    await expect.poll(() => requested).toContain(weeksFrom(addWeeks(currentWeek, -24), 10));
-    await expect.poll(shownWeeks).toBe(26 + 15 + 10);
-    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 31), 15));
-    await expect.poll(shownWeeks).toBe(26 + 15 + 10 + 15);
+    // At its last weeks, with 25 in view: the 30 after them, then 30 more. Its view also starts 1 week from
+    // its first week: the first pan loads 30 earlier weeks too (and their 4 before, for the averages).
+    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 16), 30));
+    await expect.poll(() => requested).toContain(weeksFrom(addWeeks(currentWeek, -44), 30));
+    await expect.poll(shownWeeks).toBe(26 + 30 + 30);
+    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 46), 30));
+    await expect.poll(shownWeeks).toBe(26 + 30 * 3);
 
-    // At its first weeks: 10 more before them (and their 4 before).
-    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -34), 10));
-    await expect.poll(shownWeeks).toBe(26 + 15 + 10 + 15 + 10);
+    // At its first weeks: 30 more before them.
+    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -74), 30));
+    await expect.poll(shownWeeks).toBe(26 + 30 * 4);
+
+    // Zoomed out, with more weeks in view: more at once, more than are in view (60, 120, or 240 as
+    // 156 + 84).
+    const before = requested.length;
+    await chart.focus();
+    for (let press = 0; press < 10; press++) {
+        await page.keyboard.press('-');
+        await page.waitForTimeout(150);
+    }
+    await expect.poll(() => requested.slice(before).some((url) => /&weeks=(60|120|156)$/.test(url))).toBe(true);
+    await expect.poll(shownWeeks).toBeGreaterThan(26 + 30 * 4 + 60);
 });

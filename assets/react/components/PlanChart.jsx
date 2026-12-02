@@ -38,14 +38,15 @@ const MIN_VIEW_WEEKS = 4;
 // Panned or zoomed to within this many weeks of the first or last week: more are loaded.
 const EDGE_WEEKS = 2;
 
-/** Calls onNearStart / onNearEnd when the chart shows its first or last weeks. */
+/** Calls onNearStart / onNearEnd with the number of weeks in view when the chart shows its first or last weeks. */
 const loadAtEdges = (chart, { onNearStart, onNearEnd }) => {
     const { min, max } = chart.scales.x;
+    const visible = max - min + 1;
     if (min <= EDGE_WEEKS) {
-        onNearStart?.();
+        onNearStart?.(visible);
     }
     if (max >= chart.data.labels.length - 1 - EDGE_WEEKS) {
-        onNearEnd?.();
+        onNearEnd?.(visible);
     }
 };
 
@@ -91,7 +92,8 @@ const BAR = {
  *
  * Props: weeks (oldest first, from chartWeeks()), currentWeek, planLabel (of the planned miles, "Planned"
  * by default), yMax (the miles axis goes up to at least this, Y_MAX by default), onNearStart / onNearEnd
- * (called when panned or zoomed to the first or last weeks, to load more).
+ * (called with the number of weeks in view when panned or zoomed to the first or last weeks, to load
+ * more).
  */
 export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', yMax = Y_MAX, onNearStart, onNearEnd }) {
     const canvasRef = useRef(null);

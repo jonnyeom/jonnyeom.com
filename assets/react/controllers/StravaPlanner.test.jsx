@@ -199,10 +199,10 @@ describe('StravaPlanner', () => {
             await renderPlanner();
             await waitFor(() => expect(chartWeeks().at(-1)).toBe('2026-11-30'));
 
-            act(() => PlanChart.mock.lastCall[0].onNearEnd());
+            act(() => PlanChart.mock.lastCall[0].onNearEnd(25));
 
-            // From the week after its own, through 15 weeks after the table's last.
-            expect(fetchMock).toHaveBeenLastCalledWith('/api/strava/plans?from=2026-11-23&weeks=17', expect.anything());
+            // From the week after its own, through 30 weeks after the table's last.
+            expect(fetchMock).toHaveBeenLastCalledWith('/api/strava/plans?from=2026-11-23&weeks=32', expect.anything());
         });
 
         it('shows the weeks of the table when the others cannot be loaded', async () => {

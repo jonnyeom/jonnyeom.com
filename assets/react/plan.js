@@ -67,13 +67,13 @@ export const normalizeWeek = (week) => ({ ...week, days: Array.isArray(week.days
 // Inputs of at least 16px, so phones don't zoom in when one is focused.
 export const inputSize = (compact) => (compact ? '' : ' is-small');
 
-// The chart (Plan and Progress pages) loads 10 weeks before the current one and 15 after it, then 10 more
-// before or 15 more after whenever it is panned or zoomed to its first or last weeks (useChartWeeks()).
-// It shows 25 of them (12 on phones) around the current week (see chartView()), until zoomed or panned.
+// The chart (Plan and Progress pages) loads 10 weeks before the current one and 15 after it (30 with the 4
+// before them, for the averages), then more before or after whenever it is panned or zoomed to its first or
+// last weeks (useChartWeeks(), chartLoadSize()). It shows 25 of them (12 on phones) around the current week
+// (see chartView()), until zoomed or panned.
 export const CHART_WEEKS_BEFORE = 10;
 export const CHART_WEEKS_AHEAD = 15;
-export const CHART_LOAD_EARLIER = 10;
-export const CHART_LOAD_LATER = 15;
+export const CHART_LOAD_WEEKS = 30;
 export const CHART_VIEW_WEEKS = 25;
 export const CHART_VIEW_WEEKS_COMPACT = 12;
 
@@ -118,6 +118,18 @@ export const chartWeeks = (loaded, latest, currentWeek, shownFrom = null) => {
     return all
         .filter((week) => shownFrom === null || week.weekStart >= shownFrom)
         .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
+};
+
+/**
+ * How many weeks the chart loads at once after its first ones, with `visible` weeks in view: 30, doubled
+ * (60, 120, 240…) until more than are in view.
+ */
+export const chartLoadSize = (visible) => {
+    let size = CHART_LOAD_WEEKS;
+    while (size <= visible) {
+        size *= 2;
+    }
+    return size;
 };
 
 /**

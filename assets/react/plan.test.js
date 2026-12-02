@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
     addWeeks,
     cellsBetween,
+    chartLoadSize,
     chartView,
     chartWeeks,
     weeksBetween,
@@ -192,6 +193,17 @@ describe('chartWeeks', () => {
         const weeks = chartWeeks(loaded(), [{ weekStart: '2027-05-31', days: run(3) }], CURRENT, '2026-06-22');
 
         expect(weeks.at(-1).weekStart).toBe('2027-05-31');
+    });
+});
+
+describe('chartLoadSize', () => {
+    it('loads 30 weeks, doubled until more than are in view', () => {
+        expect(chartLoadSize(12)).toBe(30);
+        expect(chartLoadSize(25)).toBe(30);
+        expect(chartLoadSize(30)).toBe(60);
+        expect(chartLoadSize(59)).toBe(60);
+        expect(chartLoadSize(100)).toBe(120);
+        expect(chartLoadSize(200)).toBe(240);
     });
 });
 

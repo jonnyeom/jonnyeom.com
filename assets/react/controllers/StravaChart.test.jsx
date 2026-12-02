@@ -40,29 +40,44 @@ describe('StravaChart', () => {
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
     });
 
-    it('loads 10 weeks more before or 15 after when the chart reaches its first or last weeks', async () => {
+    it('loads 30 weeks more before or after when the chart reaches its first or last weeks', async () => {
         const fetchMock = vi.fn((url) => {
             if (url === FIRST) {
                 return json(weeks('2026-09-14', '2026-09-21'));
             }
-            return url.includes('from=2026-06-08')
-                ? json(weeks('2026-07-06', '2026-07-13'))
+            return url.includes('from=2026-01-19')
+                ? json(weeks('2026-02-16', '2026-02-23'))
                 : json(weeks('2026-09-28'));
         });
         vi.stubGlobal('fetch', fetchMock);
         render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
 
-        act(() => PlanChart.mock.lastCall[0].onNearStart());
+        // 25 weeks in view: 30 more (and the 4 before them, for the averages).
+        act(() => PlanChart.mock.lastCall[0].onNearStart(25));
         // Once at a time.
-        act(() => PlanChart.mock.lastCall[0].onNearStart());
-        await waitFor(() => expect(chartWeeks()).toEqual(['2026-07-06', '2026-07-13', '2026-09-14', '2026-09-21']));
-        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-06-08&weeks=10`, expect.anything());
+        act(() => PlanChart.mock.lastCall[0].onNearStart(25));
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-02-16', '2026-02-23', '2026-09-14', '2026-09-21']));
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-01-19&weeks=30`, expect.anything());
         expect(fetchMock).toHaveBeenCalledTimes(2);
 
-        act(() => PlanChart.mock.lastCall[0].onNearEnd());
+        act(() => PlanChart.mock.lastCall[0].onNearEnd(25));
         await waitFor(() => expect(chartWeeks().at(-1)).toBe('2026-09-28'));
-        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-09-28&weeks=15`, expect.anything());
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-09-28&weeks=30`, expect.anything());
+    });
+
+    it('loads more than the weeks in view: 30, doubled, in calls of at most 156 weeks', async () => {
+        const fetchMock = vi.fn((url) => json(url === FIRST ? weeks('2026-09-14') : weeks()));
+        vi.stubGlobal('fetch', fetchMock);
+        render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14']));
+
+        // 200 weeks in view: 240, as 156 + 84.
+        act(() => PlanChart.mock.lastCall[0].onNearEnd(200));
+
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-09-21&weeks=156`, expect.anything());
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2029-09-17&weeks=84`, expect.anything());
     });
 
     it('loads no more weeks while reloading (the reload would replace them)', async () => {
