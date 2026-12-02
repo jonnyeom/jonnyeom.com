@@ -323,11 +323,6 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
     return (
         <>
             <div className="is-flex is-justify-content-flex-end is-align-items-center is-flex-wrap-wrap is-size-7 mb-1" style={{ gap: '0.25rem 1rem', color: COLOR_MUTED }}>
-                {zoomed && (
-                    <button type="button" className="button is-small is-text py-0 mr-auto" onClick={reset}>
-                        Reset zoom
-                    </button>
-                )}
                 {legend(averageColors).map(({ label: name, color, line }) => (
                     <span key={name} className="is-flex is-align-items-center" style={{ gap: '0.375rem' }}>
                         <span
@@ -342,7 +337,7 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
             </div>
             {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- a focusable chart region: its keys pan and zoom (aria-label). */}
             <section
-                className="strava-weekly-chart mb-5"
+                className="strava-weekly-chart"
                 // Focusable, for its keys (see onKeyDown).
                 tabIndex={0}
                 aria-label="Weekly mileage chart: arrow keys pan, + and - zoom, 0 resets"
@@ -355,6 +350,14 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
                     aria-label={`Planned and actual weekly miles and their 5-week averages for ${weeks.length} weeks. The table below lists the values.`}
                 />
             </section>
+            {/* Right below the chart; as tall without the button, so the page doesn't move when it shows. */}
+            <div className="strava-weekly-chart__below mb-4">
+                {zoomed && (
+                    <button type="button" className="button is-small is-text px-1 py-0" onClick={reset}>
+                        Reset zoom
+                    </button>
+                )}
+            </div>
         </>
     );
 }
