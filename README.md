@@ -15,11 +15,11 @@ symfony serve
 
 Vite dev server with HMR
 
-#### `yarn dev`
+#### `pnpm dev`
 
 Vite Build
 
-#### `yarn build`
+#### `pnpm build`
 
 Optimize images for project images
 
