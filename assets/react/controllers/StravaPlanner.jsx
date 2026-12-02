@@ -588,7 +588,8 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     // Escape unselects the days and forgets what was copied. Left alone in an open editor, where they
     // copy and paste text. Enter on notes shows them in full.
     const onCellKeyDown = ({ event, data, colDef, api: grid }) => {
-        if (event.key === 'Enter' && opensNotes(colDef, data)) {
+        // Not a held key: its repeats would close (Close has the focus) and open them again.
+        if (event.key === 'Enter' && !event.repeat && opensNotes(colDef, data)) {
             setNotesWeek(data);
             return;
         }
@@ -680,11 +681,21 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
         const onPointerDown = (event) => {
             downOutside = event.target === dialog;
         };
-        const closeOutside = (event) => downOutside && event.target === dialog && dialog.close();
+        const onPointerCancel = () => {
+            downOutside = false;
+        };
+        const closeOutside = (event) => {
+            if (downOutside && event.target === dialog) {
+                dialog.close();
+            }
+            downOutside = false;
+        };
         dialog.addEventListener('pointerdown', onPointerDown);
+        dialog.addEventListener('pointercancel', onPointerCancel);
         dialog.addEventListener('click', closeOutside);
         return () => {
             dialog.removeEventListener('pointerdown', onPointerDown);
+            dialog.removeEventListener('pointercancel', onPointerCancel);
             dialog.removeEventListener('click', closeOutside);
         };
     }, [notesOpen]);

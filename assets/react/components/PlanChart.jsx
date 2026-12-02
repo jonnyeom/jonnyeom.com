@@ -17,14 +17,32 @@ import useMediaQuery from './useMediaQuery.js';
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip);
 
 // Tooltips at the bottom of the chart, over the hovered week, like Chart.js's "Custom Tooltip Position"
-// sample: they don't cover the lines, and a finger on the chart doesn't cover them.
+// sample: they don't cover the lines, and a finger on the chart doesn't cover them. The chart is wider
+// than its scrolled view: a week in the view's left third gets a tooltip to its right, in its right third
+// one to its left, so the tooltip stays in view (Chart.js only keeps it in the canvas).
 Tooltip.positioners.bottom = function bottom(items) {
     const position = Tooltip.positioners.average(items);
     if (position === false) {
         return false;
     }
-    return { x: position.x, y: this.chart.chartArea.bottom, xAlign: 'center', yAlign: 'bottom' };
+    const { canvas, chartArea } = this.chart;
+    const view = canvas.closest('.strava-weekly-chart')?.getBoundingClientRect();
+    let xAlign = 'center';
+    if (view && view.width > 0) {
+        const x = position.x + canvas.getBoundingClientRect().left - view.left;
+        if (x < view.width / 3) {
+            xAlign = 'left';
+        } else if (x > (view.width * 2) / 3) {
+            xAlign = 'right';
+        }
+    }
+    return { x: position.x, y: chartArea.bottom, xAlign, yAlign: 'bottom' };
 };
+
+// The notes in the tooltip: on phones shorter (and fewer) lines, so it fits the view and leaves some of
+// the chart visible.
+const NOTE_LINES = { length: 36, count: 5 };
+const NOTE_LINES_COMPACT = { length: 28, count: 3 };
 
 // Validated for contrast and colorblind separation on both the light and dark page backgrounds.
 const COLOR_ACTUAL = '#3987e5';
@@ -67,6 +85,7 @@ export default function PlanChart({ weeks, currentWeek }) {
     const chartRef = useRef(null);
     const scrolledRef = useRef(false);
     const averageColors = AVERAGE_COLORS[useMediaQuery('(prefers-color-scheme: dark)') ? 'dark' : 'light'];
+    const noteLineSize = useMediaQuery('(max-width: 768px)') ? NOTE_LINES_COMPACT : NOTE_LINES;
 
     useEffect(() => {
         chartRef.current = new Chart(canvasRef.current, {
@@ -151,7 +170,7 @@ export default function PlanChart({ weeks, currentWeek }) {
             ],
         };
         // Below the miles: the week's notes (on phones the only place they show without editing).
-        chart.options.plugins.tooltip.callbacks.footer = (items) => noteLines(weeks[items[0]?.dataIndex]?.notes);
+        chart.options.plugins.tooltip.callbacks.footer = (items) => noteLines(weeks[items[0]?.dataIndex]?.notes, noteLineSize);
         chart.options.plugins.tooltip.footerFont = { weight: 'normal' };
         // The current week's label is bold.
         const currentIndex = weeks.findIndex((week) => week.weekStart === currentWeek);
@@ -168,7 +187,7 @@ export default function PlanChart({ weeks, currentWeek }) {
             const box = container.getBoundingClientRect();
             container.scrollBy({ left: weekX - (box.left + box.width / 3) });
         }
-    }, [weeks, currentWeek, averageColors]);
+    }, [weeks, currentWeek, averageColors, noteLineSize]);
 
     return (
         <>

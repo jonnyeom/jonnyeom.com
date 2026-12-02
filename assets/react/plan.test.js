@@ -221,6 +221,14 @@ describe('noteLines', () => {
         expect(lines[4]).toMatch(/…$/);
     });
 
+    it('splits words longer than a line, and takes another length and count', () => {
+        expect(noteLines('see https://example.com/a-very-long-training-plan-url', { length: 20, count: 3 })).toEqual([
+            'see',
+            'https://example.com/',
+            'a-very-long-training…',
+        ]);
+    });
+
     it('has no lines without notes', () => {
         expect(noteLines(null)).toEqual([]);
         expect(noteLines('  ')).toEqual([]);

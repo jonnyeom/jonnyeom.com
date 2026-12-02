@@ -121,20 +121,21 @@ export const chartWeeks = (loaded, latest, currentWeek) => {
         .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
 };
 
-// The notes in the tooltip: lines of up to 36 characters, at most 5 (the tooltip stays in the chart).
-const NOTE_LINE = 36;
-const NOTE_LINES = 5;
-
-/** The week's notes as tooltip lines, cut off with "…" after NOTE_LINES lines. */
-export const noteLines = (notes) => {
+/**
+ * The week's notes as tooltip lines of up to `length` characters (longer words are split), cut off with "…"
+ * after `count` lines, so the tooltip stays in the chart.
+ */
+export const noteLines = (notes, { length = 36, count = 5 } = {}) => {
+    const words = (notes ?? '').split(/\s+/).filter(Boolean)
+        .flatMap((word) => word.match(new RegExp(`.{1,${length}}`, 'gu')));
     const lines = [];
-    for (const word of (notes ?? '').split(/\s+/).filter(Boolean)) {
+    for (const word of words) {
         const last = lines.length - 1;
-        if (last >= 0 && lines[last].length + 1 + word.length <= NOTE_LINE) {
+        if (last >= 0 && lines[last].length + 1 + word.length <= length) {
             lines[last] += ` ${word}`;
         } else {
             lines.push(word);
         }
     }
-    return lines.length > NOTE_LINES ? [...lines.slice(0, NOTE_LINES - 1), `${lines[NOTE_LINES - 1]}…`] : lines;
+    return lines.length > count ? [...lines.slice(0, count - 1), `${lines[count - 1]}…`] : lines;
 };
