@@ -31,6 +31,51 @@ export const weekLabel = (weekStart) => {
 // With the year: "2026-09-14" -> "9.14.2026" (e.g. the chart's tooltip).
 export const weekLabelWithYear = (weekStart) => `${weekLabel(weekStart)}.${weekStart.slice(0, 4)}`;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * What the chart's axis labels, by the room a week has on it (`pixels` for `visible` weeks): `level`, each
+ * week while a week has 20px, else months: every `step` months (1, 2, 3, 4, 6 or 12, counted from
+ * January), as few as give a label 40px.
+ */
+export const axisLevel = (visible, pixels) => {
+    const perWeek = pixels / Math.max(visible, 1);
+    if (perWeek >= 20) {
+        return { level: 'week', step: 1 };
+    }
+    const perMonth = perWeek * (52 / 12);
+    return { level: 'month', step: [1, 2, 3, 4, 6].find((months) => perMonth * months >= 40) ?? 12 };
+};
+
+/**
+ * The weeks the axis labels (indexes into `weeks`, from `min` to `max`): every week, or the first week of
+ * every `step`-th month (the week whose Monday is one of its first 7 days); the first week shown when none
+ * of those is.
+ */
+export const axisTicks = (weeks, min, max, { level, step = 1 }) => {
+    const indexes = [];
+    for (let index = Math.max(0, Math.ceil(min)); index <= Math.min(weeks.length - 1, Math.floor(max)); index++) {
+        indexes.push(index);
+    }
+    if (level === 'week') {
+        return indexes;
+    }
+    const starts = indexes.filter((index) => {
+        const [, month, day] = weeks[index].weekStart.split('-').map(Number);
+        return day <= 7 && (month - 1) % step === 0;
+    });
+    return starts.length > 0 ? starts : indexes.slice(0, 1);
+};
+
+/** The axis label of a week: "9.14", or its month: "Sep", January as its year ("2027"). */
+export const axisLabel = (weekStart, level) => {
+    const [year, month] = weekStart.split('-');
+    if (level === 'week') {
+        return weekLabel(weekStart);
+    }
+    return month === '01' ? year : MONTHS[Number(month) - 1];
+};
+
 export const relativeMiles = (sports) =>
     SPORTS.reduce((total, sport) => total + (Number(sports?.[sport.type]) || 0) * sport.factor, 0);
 

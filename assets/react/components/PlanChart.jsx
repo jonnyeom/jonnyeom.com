@@ -12,7 +12,18 @@ import {
 } from 'chart.js';
 import zoomPlugin from 'chartjs-plugin-zoom';
 import React, { useEffect, useRef, useState } from 'react';
-import { CHART_VIEW_WEEKS, CHART_VIEW_WEEKS_COMPACT, chartView, round1, weekLabel, weekLabelWithYear, weekTotal } from '../plan.js';
+import {
+    axisLabel,
+    axisLevel,
+    axisTicks,
+    CHART_VIEW_WEEKS,
+    CHART_VIEW_WEEKS_COMPACT,
+    chartView,
+    round1,
+    weekLabel,
+    weekLabelWithYear,
+    weekTotal,
+} from '../plan.js';
 import useMediaQuery from './useMediaQuery.js';
 
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip, zoomPlugin);
@@ -32,8 +43,10 @@ Tooltip.positioners.top = function top(items) {
 // mostly stays the same while the chart pans and zooms.
 const Y_MAX = 60;
 
-// Zooming in no further than this many weeks.
+// Zooming in no further than this many weeks, and out no further than this many (5 years): zoomed out
+// over every week loaded, it would load more than those weeks before and after them, again at each zoom.
 const MIN_VIEW_WEEKS = 4;
+const MAX_VIEW_WEEKS = 260;
 
 // Panned or zoomed to within this many weeks of the first or last week: more are loaded.
 const EDGE_WEEKS = 2;
@@ -142,6 +155,15 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
                             wheel: { enabled: true, modifierKey: 'ctrl' },
                             pinch: { enabled: true },
                             onZoomStart: onPanOrZoomStart,
+                            // No further out than MAX_VIEW_WEEKS (the zoom has no such limit of its own).
+                            onZoom: ({ chart }) => {
+                                const { min, max } = chart.scales.x;
+                                if (max - min + 1 > MAX_VIEW_WEEKS) {
+                                    const middle = (min + max) / 2;
+                                    const half = (MAX_VIEW_WEEKS - 1) / 2;
+                                    chart.zoomScale('x', { min: Math.round(middle - half), max: Math.round(middle + half) }, 'none');
+                                }
+                            },
                             onZoomComplete: onViewChanged,
                         },
                         // The weeks there are (max set with the data), at least MIN_VIEW_WEEKS in view.
@@ -221,10 +243,22 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', y
         // The current week's label is bold (a tick's value is its week's index).
         const currentIndex = weeks.findIndex((week) => week.weekStart === currentWeek);
         chart.options.scales.x.ticks.font = (context) => ({ weight: context.tick?.value === currentIndex ? 'bold' : 'normal' });
+        // The axis labels the weeks or the months, by how far it is zoomed (axisLevel()). The level is the
+        // scale's ($axis), worked out with its ticks.
+        chart.options.scales.x.afterBuildTicks = (scale) => {
+            scale.$axis = axisLevel(scale.max - scale.min + 1, scale.width);
+            scale.ticks = axisTicks(weeks, scale.min, scale.max, scale.$axis).map((value) => ({ value }));
+        };
+        chart.options.scales.x.ticks.callback = function label(value) {
+            return weeks[value] ? axisLabel(weeks[value].weekStart, this.$axis?.level) : '';
+        };
         chart.options.plugins.zoom.limits.x.max = Math.max(weeks.length - 1, 0);
         chart.options.scales.y.suggestedMax = yMax;
         // The axis labels the weeks without their year; the tooltip with it.
-        chart.options.plugins.tooltip.callbacks.title = (items) => (items.length > 0 ? weekLabelWithYear(weeks[items[0].dataIndex].weekStart) : '');
+        chart.options.plugins.tooltip.callbacks.title = (items) => {
+            const week = weeks[items[0]?.dataIndex];
+            return week ? weekLabelWithYear(week.weekStart) : '';
+        };
 
         // The view: viewWeeks weeks around the current one, again for each change of the weeks (e.g. older
         // stats loaded), until zoomed or panned. Then on the same weeks, also when weeks are added or

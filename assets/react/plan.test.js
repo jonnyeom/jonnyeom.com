@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
     addWeeks,
+    axisLabel,
+    axisLevel,
+    axisTicks,
     cellsBetween,
     chartLoadSize,
     chartView,
@@ -196,6 +199,36 @@ describe('chartWeeks', () => {
         const weeks = chartWeeks(loaded(), [{ weekStart: '2027-05-31', days: run(3) }], CURRENT, '2026-06-22');
 
         expect(weeks.at(-1).weekStart).toBe('2027-05-31');
+    });
+});
+
+describe('the chart\'s axis', () => {
+    const weeks = Array.from({ length: 60 }, (_, i) => ({ weekStart: addWeeks('2026-11-02', i) }));
+
+    it('labels weeks while a week has 20px, else months, as many as have 40px', () => {
+        expect(axisLevel(25, 1100)).toEqual({ level: 'week', step: 1 });
+        expect(axisLevel(12, 340)).toEqual({ level: 'week', step: 1 });
+        expect(axisLevel(60, 1100)).toEqual({ level: 'month', step: 1 });
+        expect(axisLevel(260, 1100)).toEqual({ level: 'month', step: 3 });
+        expect(axisLevel(260, 340)).toEqual({ level: 'month', step: 12 });
+    });
+
+    it('labels every week, or the first week of every step-th month from January', () => {
+        expect(axisTicks(weeks, 0, 4, { level: 'week' })).toEqual([0, 1, 2, 3, 4]);
+        // 2026-11-02, 2026-12-07, 2027-01-04, 2027-02-01.
+        expect(axisTicks(weeks, 0, 13, { level: 'month', step: 1 })).toEqual([0, 5, 9, 13]);
+        // January and July 2027.
+        expect(axisTicks(weeks, 0, 59, { level: 'month', step: 6 })).toEqual([9, 35]);
+    });
+
+    it('labels the first week shown when no month starts in view', () => {
+        expect(axisTicks(weeks, 1, 3, { level: 'month', step: 1 })).toEqual([1]);
+    });
+
+    it('labels a week as 9.14, a month as Sep, January as its year', () => {
+        expect(axisLabel('2026-09-14', 'week')).toBe('9.14');
+        expect(axisLabel('2026-09-14', 'month')).toBe('Sep');
+        expect(axisLabel('2027-01-04', 'month')).toBe('2027');
     });
 });
 

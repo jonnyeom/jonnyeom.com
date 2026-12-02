@@ -50,7 +50,11 @@ export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
                 .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`${response.status}`))))
                 .then((body) => body.weeks.map(normalizeWeek)));
         }
-        return Promise.all(calls).then((parts) => parts.flat());
+        // Settles once all calls have (a failed one isn't retried while the others still load).
+        return Promise.allSettled(calls).then((results) => {
+            const failed = results.find((result) => result.status === 'rejected');
+            return failed ? Promise.reject(failed.reason) : results.flatMap((result) => result.value);
+        });
     }, [apiUrl]);
 
     useEffect(() => {
