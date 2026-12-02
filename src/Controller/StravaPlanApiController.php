@@ -52,26 +52,21 @@ class StravaPlanApiController extends AbstractController
     /**
      * GET /api/strava/plans?from=YYYY-MM-DD&weeks=N
      *
-     * `from` defaults to 4 weeks before the current week and must be a Monday. With `all=1` instead:
-     * every week with data (the chart), see WeeklyPlanManager::getAllWeeks().
+     * `from` defaults to 4 weeks before the current week and must be a Monday.
      */
     #[Route('', name: 'list', methods: ['GET'])]
     public function list(Request $request): JsonResponse
     {
-        $currentWeek = WeeklyPlanManager::weekStartOf(new DateTimeImmutable());
-
         try {
-            $weeks = $request->query->getBoolean('all')
-                ? $this->planManager->getAllWeeks($currentWeek)
-                : $this->planManager->getWeeks($this->fromParameter($request), $this->weeksParameter($request));
+            $from = $this->fromParameter($request);
         } catch (InvalidPlan $e) {
             return $this->error($e->getMessage(), Response::HTTP_BAD_REQUEST);
         }
 
         return $this->json([
-            'currentWeek' => $currentWeek->format('Y-m-d'),
+            'currentWeek' => WeeklyPlanManager::weekStartOf(new DateTimeImmutable())->format('Y-m-d'),
             'editable' => $this->isConnected($request),
-            'weeks' => $weeks,
+            'weeks' => $this->planManager->getWeeks($from, $this->weeksParameter($request)),
         ]);
     }
 

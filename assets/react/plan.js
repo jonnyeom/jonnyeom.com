@@ -67,13 +67,18 @@ export const normalizeWeek = (week) => ({ ...week, days: Array.isArray(week.days
 // Inputs of at least 16px, so phones don't zoom in when one is focused.
 export const inputSize = (compact) => (compact ? '' : ' is-small');
 
-// The chart (Plan and Progress pages) has every week with data (see chartWeeks()), and opens showing 25 of
-// them (12 on phones), the current week a third in; it zooms and pans to the others.
+// The chart (Plan and Progress pages) loads 10 weeks before the current one and 15 after it, then 10 more
+// before or 15 more after whenever it is panned or zoomed to its first or last weeks (useChartWeeks()).
+// It shows 25 of them (12 on phones), the current week a third in, until zoomed or panned.
+export const CHART_WEEKS_BEFORE = 10;
+export const CHART_WEEKS_AHEAD = 15;
+export const CHART_LOAD_EARLIER = 10;
+export const CHART_LOAD_LATER = 15;
 export const CHART_VIEW_WEEKS = 25;
 export const CHART_VIEW_WEEKS_COMPACT = 12;
 
 // The 5-week averages: of the week and the 4 before it.
-const AVERAGE_WEEKS = 5;
+export const AVERAGE_WEEKS = 5;
 
 /**
  * The 5-week averages of each week: `plannedAverage`, of the week's plan and the 4 weeks before it, which
@@ -99,20 +104,16 @@ export const weekAverages = (weeks, currentWeek) => {
 
 /**
  * The weeks of the chart, oldest first, each with its planned 5-week average (`plannedAverage`, see
- * weekAverages()). `loaded` are every week with data (the API's `all=1`); `latest` overrides them (e.g. the
- * weeks being edited). From the first week with data to the last, and at least the current week: the
- * weeks without data before and after them are left out.
+ * weekAverages()): from `shownFrom` (the weeks before it are only for the averages). `loaded` are the
+ * chart's weeks (useChartWeeks()); `latest` overrides them and adds to them (e.g. the weeks being edited).
  */
-export const chartWeeks = (loaded, latest, currentWeek) => {
+export const chartWeeks = (loaded, latest, currentWeek, shownFrom = null) => {
     const byStart = new Map([...loaded, ...latest].map((week) => [week.weekStart, week]));
     const all = [...byStart.values()].toSorted((a, b) => a.weekStart.localeCompare(b.weekStart));
     const averages = weekAverages(all, currentWeek);
-    const hasData = (week) => week.weekStart === currentWeek || hasPlan(week) || week.actual;
-    const first = all.findIndex(hasData);
-    const last = all.findLastIndex(hasData);
 
     return all
-        .slice(first, last + 1)
+        .filter((week) => shownFrom === null || week.weekStart >= shownFrom)
         .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
 };
 

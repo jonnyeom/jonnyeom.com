@@ -136,42 +136,6 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         self::assertNull($weeks[2]['actual']);
     }
 
-    public function testGetAllWeeksListsEveryWeekFromTheFirstWithDataToTheLastPlan(): void
-    {
-        $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable('2026-10-26'));
-        $stat->update(16093.4, 16093.4, ['Mon' => 16093.4], 1);
-        $this->entityManager->persist($stat);
-        $this->entityManager->flush();
-        $this->manager->save(new DateTimeImmutable('2026-11-09'), ['Mon' => ['Run' => 5]], null);
-        $this->manager->save(new DateTimeImmutable('2026-12-07'), ['Mon' => ['Run' => 6]], null);
-        $this->entityManager->clear();
-
-        $weeks = $this->manager->getAllWeeks(new DateTimeImmutable('2026-11-23'));
-
-        self::assertSame(
-            ['2026-10-26', '2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23', '2026-11-30', '2026-12-07'],
-            array_column($weeks, 'weekStart'),
-        );
-        self::assertSame(['totalMiles' => 10.0, 'fiveWeekAverage' => 10.0], $weeks[0]['actual']);
-        self::assertSame(['Mon' => ['Run' => 6.0]], $weeks[6]['days']);
-    }
-
-    public function testGetAllWeeksReachesTheCurrentWeek(): void
-    {
-        $this->manager->save(new DateTimeImmutable('2026-11-09'), ['Mon' => ['Run' => 5]], null);
-
-        $weeks = $this->manager->getAllWeeks(new DateTimeImmutable('2026-11-23'));
-
-        self::assertSame(['2026-11-09', '2026-11-16', '2026-11-23'], array_column($weeks, 'weekStart'));
-    }
-
-    public function testGetAllWeeksWithoutDataIsTheCurrentWeek(): void
-    {
-        $weeks = $this->manager->getAllWeeks(new DateTimeImmutable('2026-11-23'));
-
-        self::assertSame(['2026-11-23'], array_column($weeks, 'weekStart'));
-    }
-
     public function testSaveManySavesEveryWeek(): void
     {
         $this->manager->save(new DateTimeImmutable('2026-11-30'), ['Mon' => ['Run' => 5]], null);

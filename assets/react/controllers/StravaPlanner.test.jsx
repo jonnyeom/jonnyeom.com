@@ -89,10 +89,13 @@ const chartWeeks = () => PlanChart.mock.lastCall[0].weeks.map((w) => w.weekStart
 const byStart = () => Object.fromEntries(PlanChart.mock.lastCall[0].weeks.map((w) => [w.weekStart, w]));
 
 // Answers the requests for other weeks than the first ones.
-// The chart's weeks (every week with data).
+// The chart's first weeks: 10 before the current one (2026-11-23) to 15 after, and 4 more before for the
+// averages.
+const CHART_URL = '/api/strava/plans?from=2026-08-17&weeks=30';
+
 const mockChart = (response) => {
     const respond = fetchMock.getMockImplementation();
-    fetchMock.mockImplementation((url, options) => (url.includes('?all=1') ? response() : respond(url, options)));
+    fetchMock.mockImplementation((url, options) => (url === CHART_URL ? response() : respond(url, options)));
 };
 
 const importFile = () => fireEvent.change(document.querySelector('input[type="file"]'), {
@@ -132,7 +135,7 @@ describe('StravaPlanner', () => {
     });
 
     describe('the chart', () => {
-        // Before the table's weeks; 2026-06-22 is the first week with data.
+        // Before the table's weeks.
         const LOADED = [
             week('2026-06-22', { Mon: { Run: 99 } }, null, { totalMiles: 10, fiveWeekAverage: 8 }),
             week('2026-07-20', { Mon: { Run: 5 } }),
@@ -140,29 +143,27 @@ describe('StravaPlanner', () => {
             week('2026-11-16', { Mon: { Run: 1 } }),
         ];
 
-        it('shows every week with data, updated with the table', async () => {
-            // As the API returns them: every week from the first with data.
+        it('shows the weeks around the current one, updated with the table', async () => {
+            // As the API would return them, and more before (only for the averages).
             const plans = Object.fromEntries(LOADED.map((w) => [w.weekStart, w]));
             const range = Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i)).map((start) => plans[start] ?? week(start));
             mockApi();
             mockChart(() => json({ weeks: range }));
             await renderPlanner();
 
-            // To the current week: there is no data after it.
-            await waitFor(() => expect(chartWeeks()).toHaveLength(23));
-            expect(chartWeeks()[0]).toBe('2026-06-22');
-            expect(chartWeeks().at(-1)).toBe('2026-11-23');
-            expect(fetchMock).toHaveBeenCalledWith('/api/strava/plans?all=1', expect.anything());
+            // From 10 weeks before the current one; also the weeks without data.
+            await waitFor(() => expect(chartWeeks()[0]).toBe('2026-09-14'));
+            expect(chartWeeks().at(-1)).toBe('2027-05-24');
+            expect(fetchMock).toHaveBeenCalledWith(CHART_URL, expect.anything());
             // The table's 2026-11-16, not the one loaded for the chart.
             expect(byStart()['2026-11-16'].days).toEqual(WEEKS[0].days);
             // Planned 5-week averages, of the week's plan and the actual miles of the weeks done before it:
-            // (10 + 0 + 0 + 0 + 5) / 5; (0 + 0 + 0 + 2 + 15) / 5; none without plan.
-            expect(byStart()['2026-07-20'].plannedAverage).toBe(3);
+            // (0 + 0 + 0 + 2 + 15) / 5; (0 + 0 + 2 + 14 + 4) / 5; none without plan.
             expect(byStart()['2026-11-16'].plannedAverage).toBe(3.4);
             expect(byStart()['2026-11-23'].plannedAverage).toBe(4);
+            expect(byStart()['2026-11-30'].plannedAverage).toBeNull();
 
-            // Planned, 2026-11-30 joins the chart. The current week (in progress) counts its plan:
-            // (0 + 2 + 14 + 4 + 6) / 5.
+            // The current week (in progress) counts its plan: (0 + 2 + 14 + 4 + 6) / 5.
             await planDay('2026-11-30', 'Mon', '6');
             await waitFor(() => expect(byStart()['2026-11-30'].plannedAverage).toBe(5.2));
 
@@ -181,7 +182,7 @@ describe('StravaPlanner', () => {
             // The current week, in progress: 1 mile run so far.
             const weeks = [WEEKS[0], week('2026-11-23', { Wed: { Run: 4 } }, null, { totalMiles: 1, fiveWeekAverage: 3 }), WEEKS[2]];
             const range = Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i)).map((start) => week(start));
-            fetchMock = vi.fn((url) => json(url.includes('?all=1') ? { weeks: range } : { currentWeek: '2026-11-23', editable: true, weeks }));
+            fetchMock = vi.fn((url) => json(url === CHART_URL ? { weeks: range } : { currentWeek: '2026-11-23', editable: true, weeks }));
             vi.stubGlobal('fetch', fetchMock);
             await renderPlanner();
 
@@ -197,17 +198,17 @@ describe('StravaPlanner', () => {
             await renderPlanner();
             await settle();
 
-            // 2026-11-30 has no data.
-            expect(chartWeeks()).toEqual(['2026-11-16', '2026-11-23']);
+            expect(chartWeeks()).toEqual(['2026-11-16', '2026-11-23', '2026-11-30']);
             expect(screen.queryByText('offline')).not.toBeInTheDocument();
         });
 
         it('loads at once with the current week of the page, without a spinner', async () => {
             mockApi();
-            fetchMock.mockImplementation((url) => (url.includes('?all=1') ? json({ weeks: LOADED }) : new Promise(() => {})));
+            fetchMock.mockImplementation((url) => (url === CHART_URL ? json({ weeks: LOADED }) : new Promise(() => {})));
             const { container } = render(<StravaPlanner apiUrl="/api/strava/plans" connectUrl="/strava/connect/entry" currentWeek="2026-11-23" />);
 
-            await waitFor(() => expect(chartWeeks()).toEqual(['2026-06-22', '2026-07-20', '2026-11-09', '2026-11-16']));
+            // From 10 weeks before the current one.
+            await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-09', '2026-11-16']));
             expect(container.querySelector('.fa-spin')).toBeNull();
         });
     });
@@ -384,8 +385,9 @@ describe('StravaPlanner', () => {
         expect(await screen.findByText('Imported 1 week.')).toBeInTheDocument();
         expect(posts()).toHaveLength(1);
         expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/strava/plans?from=2026-11-16&weeks=3');
-        // The chart's weeks too: before and after the import.
-        await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/strava/plans?all=1')).toHaveLength(2));
+        // The chart's weeks too: before the import, and the weeks it had loaded (here the 3 of the table) after.
+        expect(fetchMock.mock.calls.filter(([url]) => url === CHART_URL)).toHaveLength(1);
+        await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/strava/plans?from=2026-11-16&weeks=3')).toHaveLength(2));
         await waitFor(() => expect(dayCell('2026-11-30', 'Sun')).toHaveTextContent('20'));
         expect(dayCell('2026-11-30', 'Mon').textContent.trim()).toBe('');
     });

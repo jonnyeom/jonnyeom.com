@@ -105,25 +105,4 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
 
         return $results;
     }
-
-    /**
-     * The first and last week the athlete has stats for; nulls without any.
-     *
-     * @return array{first: DateTimeImmutable|null, last: DateTimeImmutable|null}
-     */
-    public function findWeekRange(int $athleteId): array
-    {
-        /** @var array{first: string|null, last: string|null} $range */
-        $range = $this->createQueryBuilder('s')
-            ->select('MIN(s.weekStart) AS first, MAX(s.weekStart) AS last')
-            ->andWhere('s.athleteId = :athleteId')
-            ->setParameter('athleteId', $athleteId)
-            ->getQuery()
-            ->getSingleResult();
-
-        return [
-            'first' => $range['first'] === null ? null : new DateTimeImmutable($range['first']),
-            'last' => $range['last'] === null ? null : new DateTimeImmutable($range['last']),
-        ];
-    }
 }

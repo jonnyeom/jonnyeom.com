@@ -245,10 +245,15 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
 
     // The weeks of the table are the up-to-date ones (edited here). Shown once the chart's are loaded, so
     // the chart opens at the current week with all its weeks.
-    const loadedChartWeeks = useChartWeeks(apiUrl, currentWeek, chartVersion);
+    const {
+        weeks: loadedChartWeeks,
+        shownFrom: chartShownFrom,
+        loadEarlier: loadEarlierChartWeeks,
+        loadLater: loadLaterChartWeeks,
+    } = useChartWeeks(apiUrl, currentWeek, chartVersion);
     const shownChartWeeks = useMemo(
-        () => (loadedChartWeeks === null ? [] : chartWeeks(loadedChartWeeks, weeks, currentWeek)),
-        [loadedChartWeeks, weeks, currentWeek],
+        () => (loadedChartWeeks === null ? [] : chartWeeks(loadedChartWeeks, weeks, currentWeek, chartShownFrom)),
+        [loadedChartWeeks, weeks, currentWeek, chartShownFrom],
     );
 
     const replaceWeek = (to) => setWeeks((current) => current.map((week) => (week.weekStart === to.weekStart ? to : week)));
@@ -725,7 +730,12 @@ export default function StravaPlanner({ apiUrl, connectUrl, currentWeek: initial
     // The full width of the page; the table below is narrower (a desktop's width).
     const chart = (
         <div className="container is-fluid px-0">
-            <PlanChart weeks={shownChartWeeks} currentWeek={currentWeek} />
+            <PlanChart
+                weeks={shownChartWeeks}
+                currentWeek={currentWeek}
+                onNearStart={loadEarlierChartWeeks}
+                onNearEnd={loadLaterChartWeeks}
+            />
         </div>
     );
 

@@ -123,18 +123,20 @@ const byStart = (weeks) => Object.fromEntries(weeks.map((week) => [week.weekStar
 describe('chartWeeks', () => {
     const CURRENT = '2026-11-23';
 
-    it('keeps the weeks from the first with data to the last, oldest first', () => {
-        const weeks = chartWeeks(loaded({ '2026-12-14': run(5) }, { '2026-07-06': 4 }), [], CURRENT).map((week) => week.weekStart);
+    it('shows every week from shownFrom, oldest first, also those without data', () => {
+        const weeks = chartWeeks(loaded(), [], CURRENT, '2026-06-29').map((week) => week.weekStart);
 
-        expect(weeks[0]).toBe('2026-07-06');
-        expect(weeks.at(-1)).toBe('2026-12-14');
-        expect(weeks).toHaveLength(24);
+        // The 49 weeks loaded, but the first.
+        expect(weeks).toHaveLength(48);
+        expect(weeks[0]).toBe('2026-06-29');
+        expect(weeks.at(-1)).toBe('2027-05-24');
     });
 
-    it('keeps at least the current week', () => {
-        expect(chartWeeks(loaded(), [], CURRENT).map((week) => week.weekStart)).toEqual([CURRENT]);
-        expect(chartWeeks(loaded({ '2026-11-02': run(5) }), [], CURRENT).map((week) => week.weekStart))
-            .toEqual(['2026-11-02', '2026-11-09', '2026-11-16', CURRENT]);
+    it('counts the weeks before shownFrom in the averages', () => {
+        const weeks = byStart(chartWeeks(loaded({ '2026-07-20': run(5) }, { '2026-06-22': 10 }), [], CURRENT, '2026-07-20'));
+
+        expect(weeks['2026-06-22']).toBeUndefined();
+        expect(weeks['2026-07-20'].plannedAverage).toBe(3); // (10 + 0 + 0 + 0 + 5) / 5
     });
 
     it('averages the plan of the week and the actual miles of the 4 done before it', () => {
@@ -185,10 +187,10 @@ describe('chartWeeks', () => {
         expect(weeks['2026-11-16'].plannedAverage).toBe(3.2);
     });
 
-    it('takes in a later week planned in the table', () => {
-        const weeks = chartWeeks(loaded(), [{ weekStart: '2026-12-07', days: run(3) }], CURRENT);
+    it('takes in the latest weeks after the loaded ones', () => {
+        const weeks = chartWeeks(loaded(), [{ weekStart: '2027-05-31', days: run(3) }], CURRENT, '2026-06-22');
 
-        expect(weeks.map((week) => week.weekStart)).toEqual([CURRENT, '2026-11-30', '2026-12-07']);
+        expect(weeks.at(-1).weekStart).toBe('2027-05-31');
     });
 });
 

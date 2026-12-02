@@ -31,6 +31,20 @@ Tooltip.positioners.top = function top(items) {
 // Zooming in no further than this many weeks.
 const MIN_VIEW_WEEKS = 4;
 
+// Panned or zoomed to within this many weeks of the first or last week: more are loaded.
+const EDGE_WEEKS = 2;
+
+/** Calls onNearStart / onNearEnd when the chart shows its first or last weeks. */
+const loadAtEdges = (chart, { onNearStart, onNearEnd }) => {
+    const { min, max } = chart.scales.x;
+    if (min <= EDGE_WEEKS) {
+        onNearStart?.();
+    }
+    if (max >= chart.data.labels.length - 1 - EDGE_WEEKS) {
+        onNearEnd?.();
+    }
+};
+
 // The tooltip would stay at its week's old place when the chart pans or zooms: hidden then (the next hover
 // or tap shows it again).
 const hideTooltip = (chart) => {
@@ -72,13 +86,19 @@ const BAR = {
  * (pinch, Ctrl + scroll or a trackpad's pinch, + and -) or panned (drag, arrow keys).
  *
  * Props: weeks (oldest first, from chartWeeks()), currentWeek, planLabel (of the planned miles, "Planned"
- * by default).
+ * by default), onNearStart / onNearEnd (called when panned or zoomed to the first or last weeks, to load
+ * more).
  */
-export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' }) {
+export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned', onNearStart, onNearEnd }) {
     const canvasRef = useRef(null);
     const chartRef = useRef(null);
     // The weeks shown last: a zoomed view stays on its weeks when weeks are added or removed before them.
     const shownWeeksRef = useRef([]);
+    // The latest onNearStart and onNearEnd, for the chart's handlers (the chart is made once).
+    const nearEdgeRef = useRef({});
+    useEffect(() => {
+        nearEdgeRef.current = { onNearStart, onNearEnd };
+    });
     // Zoomed or panned from the view it opened with: Reset shows.
     const [zoomed, setZoomed] = useState(false);
     const averageColors = AVERAGE_COLORS[useMediaQuery('(prefers-color-scheme: dark)') ? 'dark' : 'light'];
@@ -90,6 +110,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' })
             hideTooltip(chart);
             chart.update('none');
             setZoomed(chart.isZoomedOrPanned());
+            loadAtEdges(chart, nearEdgeRef.current);
         };
         chartRef.current = new Chart(canvasRef.current, {
             type: 'bar',
@@ -243,6 +264,7 @@ export default function PlanChart({ weeks, currentWeek, planLabel = 'Planned' })
             hideTooltip(chart);
             actions[event.key]();
             setZoomed(chart.isZoomedOrPanned());
+            loadAtEdges(chart, nearEdgeRef.current);
         }
     };
 

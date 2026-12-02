@@ -8,10 +8,10 @@ import StravaChart from './StravaChart.jsx';
 vi.mock('../components/PlanChart.jsx', () => ({ default: vi.fn(() => null) }));
 
 const API = '/api/strava/plans';
-const ALL = `${API}?all=1`;
+// 10 weeks before 2026-11-23 to 15 after, and the 4 before those for the averages.
+const FIRST = `${API}?from=2026-08-17&weeks=30`;
 
 const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-// Weeks with stats (the chart leaves out the weeks without data before and after the others).
 const weeks = (...starts) => ({ weeks: starts.map((weekStart) => ({ weekStart, days: [], actual: { totalMiles: 5, fiveWeekAverage: 5 } })) });
 
 // The weeks the chart shows.
@@ -22,15 +22,63 @@ const refreshed = () => act(() => {
 });
 
 describe('StravaChart', () => {
-    it('shows every week with data, the planned miles as "Plan"', async () => {
+    it('shows the weeks around the current one, the planned miles as "Plan"', async () => {
         const fetchMock = vi.fn(() => json(weeks('2026-11-16', '2026-11-23')));
         vi.stubGlobal('fetch', fetchMock);
 
         render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
 
-        expect(PlanChart.mock.lastCall[0]).toEqual({ weeks: [], currentWeek: '2026-11-23', planLabel: 'Plan' });
+        expect(PlanChart.mock.lastCall[0]).toMatchObject({ weeks: [], currentWeek: '2026-11-23', planLabel: 'Plan' });
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-16', '2026-11-23']));
-        expect(fetchMock).toHaveBeenCalledWith(ALL, expect.anything());
+        expect(fetchMock).toHaveBeenCalledWith(FIRST, expect.anything());
+    });
+
+    it('hides the 4 weeks loaded before the first one shown (only for the averages)', async () => {
+        vi.stubGlobal('fetch', vi.fn(() => json(weeks('2026-09-07', '2026-09-14', '2026-09-21'))));
+        render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
+
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
+    });
+
+    it('loads 10 weeks more before or 15 after when the chart reaches its first or last weeks', async () => {
+        const fetchMock = vi.fn((url) => {
+            if (url === FIRST) {
+                return json(weeks('2026-09-14', '2026-09-21'));
+            }
+            return url.includes('from=2026-06-08')
+                ? json(weeks('2026-07-06', '2026-07-13'))
+                : json(weeks('2026-09-28'));
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
+
+        act(() => PlanChart.mock.lastCall[0].onNearStart());
+        // Once at a time.
+        act(() => PlanChart.mock.lastCall[0].onNearStart());
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-07-06', '2026-07-13', '2026-09-14', '2026-09-21']));
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-06-08&weeks=10`, expect.anything());
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        act(() => PlanChart.mock.lastCall[0].onNearEnd());
+        await waitFor(() => expect(chartWeeks().at(-1)).toBe('2026-09-28'));
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-09-28&weeks=15`, expect.anything());
+    });
+
+    it('reloads the weeks loaded so far', async () => {
+        const fetchMock = vi.fn((url) => (url === FIRST
+            ? json(weeks('2026-08-17', '2026-11-23'))
+            : json(weeks('2026-08-24'))));
+        vi.stubGlobal('fetch', fetchMock);
+        render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-23']));
+        act(() => PlanChart.mock.lastCall[0].onNearEnd());
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+        await refreshed();
+
+        // From the first week loaded, as many weeks as are loaded (2 + 1).
+        await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(`${API}?from=2026-08-17&weeks=3`, expect.anything()));
     });
 
     it('reloads after Refresh / Reset', async () => {

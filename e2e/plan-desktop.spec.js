@@ -3,6 +3,13 @@ import { devices, expect, test } from '@playwright/test';
 const { defaultBrowserType: _unused, ...desktop } = devices['Desktop Chrome'];
 test.use(desktop);
 
+// The Monday `count` weeks after (or before) a Monday.
+const addWeeks = (weekStart, count) => {
+    const date = new Date(`${weekStart}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + 7 * count);
+    return date.toISOString().slice(0, 10);
+};
+
 let weeks;
 let day;
 
@@ -122,9 +129,7 @@ test('zooms the chart with Ctrl + scroll and its keys, and resets it', async ({ 
     // 12 weeks in the chart: room to zoom in. Up to 3 weeks from now: plan.spec.js uses the latest weeks.
     const { currentWeek } = await (await page.request.get('/api/strava/plans')).json();
     for (let i = -8; i <= 3; i++) {
-        const week = new Date(`${currentWeek}T00:00:00Z`);
-        week.setUTCDate(week.getUTCDate() + 7 * i);
-        const response = await page.request.put(`/api/strava/plans/${week.toISOString().slice(0, 10)}`, {
+        const response = await page.request.put(`/api/strava/plans/${addWeeks(currentWeek, i)}`, {
             data: { days: { Sat: { Run: 6 } }, notes: null },
         });
         expect(response.ok()).toBe(true);
@@ -160,4 +165,32 @@ test('zooms the chart with Ctrl + scroll and its keys, and resets it', async ({ 
     await expect(reset).toBeVisible();
     await page.keyboard.press('0');
     await expect(reset).toHaveCount(0);
+});
+
+// The chart's requests for weeks from a week.
+const weeksFrom = (from, count) => `/api/strava/plans?from=${from}&weeks=${count}`;
+
+test('loads more weeks when the chart is panned to its first or last weeks', async ({ page }) => {
+    const { currentWeek } = await (await page.request.get('/api/strava/plans')).json();
+    const chart = page.locator('.strava-weekly-chart');
+    const requested = [];
+    page.on('response', (response) => response.ok() && requested.push(new URL(response.url()).pathname + new URL(response.url()).search));
+    // Presses the key until the weeks are loaded: each press pans the chart by a fifth of its width.
+    const panUntilLoaded = async (key, url) => {
+        await chart.focus();
+        for (let press = 0; press < 12 && !requested.includes(url); press++) {
+            await page.keyboard.press(key);
+            await page.waitForTimeout(150);
+        }
+        await expect.poll(() => requested).toContain(url);
+    };
+
+    // It loaded 10 weeks before the current one to 15 after (and 4 more before, for the averages).
+    // At its last weeks: the 15 after them, then 15 more.
+    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 16), 15));
+    await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 31), 15));
+
+    // At its first weeks: the 10 before them (and their 4 before, for the averages), then 10 more.
+    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -24), 10));
+    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -34), 10));
 });
