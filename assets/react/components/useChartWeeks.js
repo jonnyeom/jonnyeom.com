@@ -96,7 +96,8 @@ export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
             ? get(addWeeks(shownFrom, -HIDDEN_WEEKS), CHART_LOAD_EARLIER)
             : get(
                 addWeeks(current.weeks.at(-1).weekStart, 1),
-                CHART_LOAD_LATER + Math.max(0, until === null ? 0 : weeksBetween(current.weeks.at(-1).weekStart, until)),
+                // At most what the API lists in one call; the next load goes on from there.
+                Math.min(MAX_WEEKS_PER_CALL, CHART_LOAD_LATER + Math.max(0, until === null ? 0 : weeksBetween(current.weeks.at(-1).weekStart, until))),
             );
         request
             .then((more) => {
