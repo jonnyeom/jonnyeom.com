@@ -16,6 +16,16 @@ import useMediaQuery from './useMediaQuery.js';
 
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip);
 
+// Tooltips at the bottom of the chart, over the hovered week, like Chart.js's "Custom Tooltip Position"
+// sample: they don't cover the lines, and a finger on the chart doesn't cover them.
+Tooltip.positioners.bottom = function bottom(items) {
+    const position = Tooltip.positioners.average(items);
+    if (position === false) {
+        return false;
+    }
+    return { x: position.x, y: this.chart.chartArea.bottom, xAlign: 'center', yAlign: 'bottom' };
+};
+
 // Validated for contrast and colorblind separation on both the light and dark page backgrounds.
 const COLOR_ACTUAL = '#3987e5';
 const COLOR_PLAN = '#199e70';
@@ -72,6 +82,7 @@ export default function PlanChart({ weeks, currentWeek }) {
                     // Drawn in HTML above the chart, so it stays visible while the chart scrolls.
                     legend: { display: false },
                     tooltip: {
+                        position: 'bottom',
                         callbacks: {
                             label: (item) => (item.raw === null ? null : `${item.dataset.label}: ${item.raw} mi`),
                         },
