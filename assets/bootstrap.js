@@ -1,5 +1,6 @@
 import { startStimulusApp, registerControllers } from "vite-plugin-symfony/stimulus/helpers"
 import { registerReactControllerComponents } from "vite-plugin-symfony/stimulus/helpers/react"
+import { listenForLiveErrors } from "./live_errors.js"
 
 registerReactControllerComponents(import.meta.glob(['./react/controllers/**/*.{js,jsx}', '!**/*.test.*']));
 
@@ -14,3 +15,6 @@ registerControllers(
         },
     ),
 );
+
+// Clear a live component's loading state after a failed request too (see live_errors.js).
+listenForLiveErrors();
