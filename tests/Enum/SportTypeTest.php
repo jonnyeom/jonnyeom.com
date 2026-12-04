@@ -41,6 +41,21 @@ final class SportTypeTest extends TestCase
         self::assertSame($expected, SportType::fromStrava($stravaSportType));
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function stravaLabels(): iterable
+    {
+        yield 'virtual ride as ride' => ['VirtualRide', 'Ride'];
+        yield 'virtual run as run' => ['VirtualRun', 'Run'];
+        yield 'ride unchanged' => ['Ride', 'Ride'];
+        yield 'other types unchanged' => ['GravelRide', 'GravelRide'];
+    }
+
+    #[DataProvider('stravaLabels')]
+    public function testStravaLabel(string $stravaSportType, string $expected): void
+    {
+        self::assertSame($expected, SportType::stravaLabel($stravaSportType));
+    }
+
     public function testIcon(): void
     {
         self::assertSame('person-running', SportType::Run->icon());

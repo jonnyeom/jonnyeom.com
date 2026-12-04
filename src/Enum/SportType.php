@@ -27,6 +27,19 @@ enum SportType: string
         };
     }
 
+    /**
+     * The name shown for a Strava sport_type: virtual (indoor) runs and rides as plain ones, e.g.
+     * "VirtualRide" as "Ride". Other types are shown as Strava names them.
+     */
+    public static function stravaLabel(string $sportType): string
+    {
+        return match ($sportType) {
+            'VirtualRun' => 'Run',
+            'VirtualRide' => 'Ride',
+            default => $sportType,
+        };
+    }
+
     /** Converts a distance of this sport to run-equivalent distance (same unit in and out). */
     public function relativeDistance(float $distance): float
     {

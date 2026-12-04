@@ -124,6 +124,16 @@ final class WeeklyStatsTableTest extends KernelTestCase
         $this->assertStringNotContainsString('symfony--ux-chartjs', (string) $rendered);
     }
 
+    public function testAVirtualRideIsListedAsARide(): void
+    {
+        $week = $this->weekWithActivities('monday this week', ['Mon' => ['VirtualRide']]);
+        $this->stravaDataProvider->method('getStoredWeeklyStats')->willReturn([$week]);
+
+        $menu = $this->createLiveComponent('WeeklyStatsTable')->render()->crawler()->filter('.dropdown-menu');
+
+        $this->assertSame('Ride', $menu->filter('.dropdown-item .has-text-grey')->text());
+    }
+
     public function testTheMenusOpenTowardsTheTable(): void
     {
         // Newest first, like the provider.

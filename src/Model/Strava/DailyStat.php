@@ -50,6 +50,12 @@ class DailyStat
         return SportType::fromStrava($sportType)?->icon();
     }
 
+    /** The name of a Strava sport_type in the day's menu, e.g. "Ride" for "VirtualRide". */
+    public function getSportLabel(string $sportType): string
+    {
+        return SportType::stravaLabel($sportType);
+    }
+
     public function getDistance(): float
     {
         return $this->distance;
