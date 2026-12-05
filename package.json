@@ -25,7 +25,7 @@
     },
     "devDependencies": {
         "@hotwired/stimulus": "3.2.2",
-        "@playwright/test": "1.65.1",
+        "@playwright/test": "1.65.2",
         "@symfony/stimulus-bridge": "4.0.1",
         "@symfony/ux-live-component": "3.1.0",
         "@symfony/ux-react": "2.36.0",
