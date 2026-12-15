@@ -191,3 +191,17 @@ export const chartView = (weeks, currentWeek, count) => {
     const start = Math.max(0, Math.min((current < 0 ? weeks.length : current) - before, weeks.length - count));
     return { min: start, max: Math.min(weeks.length, start + count) - 1 };
 };
+
+/**
+ * The chart's view after zooming to `count` weeks (fractional), with the point `focus` staying under `at`
+ * (0 = left edge, 1 = right edge of the chart): a pinch follows the fingers 1:1. Points are in weeks: week i
+ * spans i - 0.5 to i + 0.5. Between `minCount` and `maxCount` weeks, within the `total`
+ * weeks there are. Returns `start` (the left edge, in weeks: index - 0.5) and `count`, both fractional, and
+ * the `min` and `max` indexes to show.
+ */
+export const zoomedView = ({ focus, at, count, total, minCount, maxCount }) => {
+    const n = Math.max(Math.min(count, maxCount, total), Math.min(minCount, total));
+    const start = Math.min(Math.max(focus - at * n, -0.5), total - 0.5 - n);
+    const min = Math.max(Math.round(start + 0.5), 0);
+    return { start, count: n, min, max: Math.min(min + Math.round(n) - 1, total - 1) };
+};

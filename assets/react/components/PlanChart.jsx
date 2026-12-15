@@ -23,6 +23,7 @@ import {
     weekLabel,
     weekLabelWithYear,
     weekTotal,
+    zoomedView,
 } from '../plan.js';
 import useMediaQuery from './useMediaQuery.js';
 
@@ -47,6 +48,11 @@ const Y_MAX = 60;
 // over every week loaded, it would load more than those weeks before and after them, again at each zoom.
 const MIN_VIEW_WEEKS = 4;
 const MAX_VIEW_WEEKS = 260;
+
+// Ctrl + scroll (a trackpad's pinch sends Ctrl): the weeks in view change by e^(pixels / this) (like a
+// browser's pinch zoom), up to MAX_WHEEL_PIXELS a scroll (a mouse wheel's notch is often 100).
+const WHEEL_PIXELS = 100;
+const MAX_WHEEL_PIXELS = 24;
 
 // Panned or zoomed to within this many weeks of the first or last week: more are loaded.
 const EDGE_WEEKS = 2;
@@ -152,9 +158,10 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
                         pan: { enabled: true, mode: 'x', onPanStart: onPanOrZoomStart, onPanComplete: onViewChanged },
                         zoom: {
                             mode: 'x',
-                            // Ctrl: scrolling the page over the chart still scrolls it (a trackpad's pinch sends Ctrl).
-                            wheel: { enabled: true, modifierKey: 'ctrl' },
-                            pinch: { enabled: true },
+                            // Pinch and Ctrl + scroll: zoomed below (followPinch, onWheel). The zoom's own moves
+                            // at least a week on each side at each step: faster than the fingers.
+                            wheel: { enabled: false },
+                            pinch: { enabled: false },
                             onZoomStart: onPanOrZoomStart,
                             // No further out than MAX_VIEW_WEEKS (the zoom has no such limit of its own): back to
                             // the last view within it. (Around the middle, a zoom about the pointer near an edge
@@ -192,7 +199,103 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
             },
         });
 
-        return () => chartRef.current?.destroy();
+        // Zooms that follow the fingers 1:1: the week under them stays under them (zoomedView()). The weeks
+        // in view are fractional while zooming, the chart shows them rounded.
+        const chart = chartRef.current;
+        const canvas = chart.canvas;
+        const view = () => ({ start: chart.scales.x.min - 0.5, count: chart.scales.x.max - chart.scales.x.min + 1 });
+        // Where clientX is along the chart: 0 at its left edge, 1 at its right.
+        const at = (clientX) => {
+            const { left, width } = chart.scales.x;
+            return Math.min(Math.max((clientX - canvas.getBoundingClientRect().left - left) / width, 0), 1);
+        };
+        const zoomTo = (focus, atX, count) => {
+            const next = zoomedView({ focus, at: atX, count, total: chart.data.labels.length, minCount: MIN_VIEW_WEEKS, maxCount: MAX_VIEW_WEEKS });
+            if (next.min !== chart.scales.x.min || next.max !== chart.scales.x.max) {
+                chart.zoomScale('x', { min: next.min, max: next.max }, 'none');
+            }
+            return next;
+        };
+
+        // Pinch: from the view, the fingers' distance and the week between them when the second finger
+        // touched. One finger pans (the zoom plugin).
+        const touches = new Map();
+        let pinch = null;
+        const fingers = () => {
+            const [a, b] = [...touches.values()];
+            return { middle: (a.x + b.x) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+        };
+        const onPointerDown = (event) => {
+            if (event.pointerType !== 'touch' || touches.size >= 2) {
+                return;
+            }
+            touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (touches.size === 2 && chart.data.labels.length > 0) {
+                hideTooltip(chart);
+                const { start, count } = view();
+                const { middle, distance } = fingers();
+                pinch = { focus: start + at(middle) * count, count, distance };
+            }
+        };
+        const followPinch = (event) => {
+            if (!touches.has(event.pointerId)) {
+                return;
+            }
+            touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            const { middle, distance } = pinch && touches.size === 2 ? fingers() : {};
+            if (distance > 0) {
+                zoomTo(pinch.focus, at(middle), (pinch.count * pinch.distance) / distance);
+            }
+        };
+        const onPointerUp = (event) => {
+            if (!touches.delete(event.pointerId) || !pinch) {
+                return;
+            }
+            pinch = null;
+            onViewChanged({ chart });
+        };
+
+        // Ctrl + scroll: the fractional view goes on from scroll to scroll, until the chart shows another
+        // (e.g. panned).
+        let wheelView = null;
+        let wheelEnd = null;
+        const onWheel = (event) => {
+            if (!event.ctrlKey || chart.data.labels.length === 0) {
+                return;
+            }
+            event.preventDefault();
+            hideTooltip(chart);
+            if (wheelView?.min !== chart.scales.x.min || wheelView?.max !== chart.scales.x.max) {
+                wheelView = view();
+            }
+            const lines = { [WheelEvent.DOM_DELTA_LINE]: 16, [WheelEvent.DOM_DELTA_PAGE]: canvas.clientHeight };
+            const pixels = event.deltaY * (lines[event.deltaMode] ?? 1);
+            const atX = at(event.clientX);
+            wheelView = zoomTo(
+                wheelView.start + atX * wheelView.count,
+                atX,
+                wheelView.count * Math.exp(Math.min(Math.max(pixels, -MAX_WHEEL_PIXELS), MAX_WHEEL_PIXELS) / WHEEL_PIXELS),
+            );
+            clearTimeout(wheelEnd);
+            wheelEnd = setTimeout(() => onViewChanged({ chart }), 150);
+        };
+
+        const doc = canvas.ownerDocument;
+        canvas.addEventListener('pointerdown', onPointerDown);
+        doc.addEventListener('pointermove', followPinch);
+        doc.addEventListener('pointerup', onPointerUp);
+        doc.addEventListener('pointercancel', onPointerUp);
+        canvas.addEventListener('wheel', onWheel, { passive: false });
+
+        return () => {
+            canvas.removeEventListener('pointerdown', onPointerDown);
+            doc.removeEventListener('pointermove', followPinch);
+            doc.removeEventListener('pointerup', onPointerUp);
+            doc.removeEventListener('pointercancel', onPointerUp);
+            canvas.removeEventListener('wheel', onWheel);
+            clearTimeout(wheelEnd);
+            chart.destroy();
+        };
     }, []);
 
     useEffect(() => {

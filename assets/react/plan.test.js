@@ -19,6 +19,7 @@ import {
     weekLabelWithYear,
     weekTotal,
     withDay,
+    zoomedView,
 } from './plan.js';
 
 describe('relativeMiles', () => {
@@ -274,5 +275,26 @@ describe('weekAverages', () => {
 
         expect(averages.get('2026-11-16').actualAverage).toBe(4.2);
         expect(averages.get('2026-11-23').actualAverage).toBeNull();
+    });
+});
+
+describe('zoomedView', () => {
+    const limits = { total: 100, minCount: 4, maxCount: 260 };
+
+    it('keeps the week under the fingers where it is', () => {
+        // 20 weeks from index 10 (left edge 9.5), fingers in the middle (week 19.5), spread to twice as far.
+        expect(zoomedView({ focus: 19.5, at: 0.5, count: 10, ...limits })).toEqual({ start: 14.5, count: 10, min: 15, max: 24 });
+    });
+
+    it('zooms in small steps, not a week on each side at once', () => {
+        // 2% further apart: 20 weeks become 19.6, still shown as 20 until the fingers move on.
+        const view = zoomedView({ focus: 19.5, at: 0.5, count: 20 / 1.02, ...limits });
+        expect(view.count).toBeCloseTo(19.61, 2);
+        expect(view.max - view.min + 1).toBe(20);
+    });
+
+    it('stays within the weeks there are and the zoom limits', () => {
+        expect(zoomedView({ focus: 1, at: 0.5, count: 2, ...limits })).toEqual({ start: -0.5, count: 4, min: 0, max: 3 });
+        expect(zoomedView({ focus: 99, at: 0.5, count: 500, ...limits })).toEqual({ start: -0.5, count: 100, min: 0, max: 99 });
     });
 });
