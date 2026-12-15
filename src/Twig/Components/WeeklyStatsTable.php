@@ -59,7 +59,8 @@ class WeeklyStatsTable extends AbstractController
     }
 
     /**
-     * Fetches the latest week(s) from Strava and stores them. The re-render then reads the
+     * Fetches the activities since the last refresh (that day included) from Strava and stores
+     * them; also run when the page opens. The re-render then reads the
      * stats from the database.
      */
     #[LiveAction]
@@ -67,7 +68,7 @@ class WeeklyStatsTable extends AbstractController
     {
         try {
             $this->stravaDataProvider->refresh();
-            $this->notice = 'Updated the latest week with fresh Strava data';
+            $this->notice = 'Updated with fresh Strava data';
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
         } catch (Throwable $e) {
             return $this->handleStravaActionError($e);

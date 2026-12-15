@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use Throwable;
 
+use function array_filter;
 use function array_key_exists;
 use function array_map;
 use function array_merge;
@@ -25,9 +26,11 @@ use function array_values;
 use function assert;
 use function count;
 use function date;
+use function max;
 use function min;
 use function strcmp;
 use function strtotime;
+use function substr;
 use function usort;
 
 /**
@@ -206,6 +209,9 @@ class StravaDataProvider
      * but also any week that ended since the last refresh (e.g. a Sunday run before a Monday
      * refresh). The 5-week averages use the stored weeks before them.
      *
+     * Only the activities from the day of the last refresh are fetched again, that day included
+     * (a second workout that day); the stored ones before it are kept.
+     *
      * Nothing stored yet: loads the whole history instead.
      *
      * @return array<int, WeeklyStat> the refreshed weeks, newest first
@@ -220,9 +226,21 @@ class StravaDataProvider
         }
 
         $firstMonday = $latestStored->getWeekStart();
+        $fromDay     = $this->refreshFromDay($latestStored);
 
-        // Strava's "after" is exclusive, so start one second before that Monday.
-        $activities = $this->fetchActivities((string) ($this->toTimestamp($firstMonday) - 1), $accessToken);
+        // The stored activities of the latest week before $fromDay, plus the fetched ones from it.
+        // Strava's "after" is the UTC start, not the local one: fetch from a day earlier, then
+        // split by the local start date so no activity is lost or counted twice.
+        $activities = array_merge(
+            array_filter(
+                $latestStored->getActivities(),
+                static fn (array $activity): bool => self::localDate($activity) < $fromDay,
+            ),
+            array_filter(
+                $this->sortByStartDate($this->fetchActivities((string) ($this->toTimestamp($fromDay) - 86400), $accessToken)),
+                static fn (array $activity): bool => self::localDate($activity) >= $fromDay,
+            ),
+        );
 
         $history = array_map(
             static fn (StravaWeeklyStat $stat): WeeklyStat => $stat->toWeeklyStat(),
@@ -235,6 +253,25 @@ class StravaDataProvider
         $this->weeklyStatRecorder->record($athleteId, $weeklyStats);
 
         return $weeklyStats;
+    }
+
+    /**
+     * The day (Y-m-d) of the last refresh of the latest stored week, within that week: the stored
+     * activities before it are complete.
+     */
+    private function refreshFromDay(StravaWeeklyStat $latestStored): string
+    {
+        $weekStart = $latestStored->getWeekStart()->format('Y-m-d');
+        $sunday    = $latestStored->getWeekStart()->modify('+6 days')->format('Y-m-d');
+        $updated   = $latestStored->getUpdatedAt()->format('Y-m-d');
+
+        return min(max($updated, $weekStart), $sunday);
+    }
+
+    /** @param array<string, mixed> $activity */
+    private static function localDate(array $activity): string
+    {
+        return substr((string) $activity['start_date_local'], 0, 10);
     }
 
     /**
@@ -313,10 +350,10 @@ class StravaDataProvider
         return new DateTimeImmutable(date('Y-m-d', (int) strtotime('monday this week', (int) strtotime($date))));
     }
 
-    private function toTimestamp(DateTimeImmutable $date): int
+    private function toTimestamp(string $date): int
     {
-        // Week starts are stored as dates; interpret them in the default timezone, like the weeks.
-        return (int) strtotime($date->format('Y-m-d'));
+        // Dates (Y-m-d) are interpreted in the default timezone, like the weeks.
+        return (int) strtotime($date);
     }
 
     /**

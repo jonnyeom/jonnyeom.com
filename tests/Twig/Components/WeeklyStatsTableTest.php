@@ -210,7 +210,7 @@ final class WeeklyStatsTableTest extends KernelTestCase
 
         $rendered = (string) $component->call('refresh')->render();
 
-        $this->assertStringContainsString('Updated the latest week with fresh Strava data', $rendered);
+        $this->assertStringContainsString('Updated with fresh Strava data', $rendered);
         $this->assertStringNotContainsString('is-danger', $rendered);
     }
 
