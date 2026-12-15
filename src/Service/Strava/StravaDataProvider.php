@@ -46,8 +46,6 @@ class StravaDataProvider
     /** Previous weeks needed for the 5-week average. */
     private const int HISTORY_WEEKS = 4;
 
-    private const int DAY = 86400;
-
     public function __construct(
         private readonly RequestStack $requestStack,
         private readonly ClientProvider $clientProvider,
@@ -206,9 +204,7 @@ class StravaDataProvider
     /**
      * Refreshes every week from the latest stored week up to this week: usually just this week,
      * but also any week that ended since the last refresh (e.g. a Sunday run before a Monday
-     * refresh). The whole latest stored week is fetched again, so a second workout on the day
-     * of the last refresh, a late upload, an edit or a deletion in it is picked up.
-     * The 5-week averages use the stored weeks before them.
+     * refresh). The 5-week averages use the stored weeks before them.
      *
      * Nothing stored yet: loads the whole history instead.
      *
@@ -225,9 +221,8 @@ class StravaDataProvider
 
         $firstMonday = $latestStored->getWeekStart();
 
-        // Strava's "after" is the UTC start, the weeks go by the local one: from a day before that
-        // Monday, so an early Monday activity east of UTC is in. Those before it are left out by week.
-        $activities = $this->fetchActivities((string) ($this->toTimestamp($firstMonday) - self::DAY), $accessToken);
+        // Strava's "after" is exclusive, so start one second before that Monday.
+        $activities = $this->fetchActivities((string) ($this->toTimestamp($firstMonday) - 1), $accessToken);
 
         $history = array_map(
             static fn (StravaWeeklyStat $stat): WeeklyStat => $stat->toWeeklyStat(),

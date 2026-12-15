@@ -26,7 +26,6 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 
-use function array_column;
 use function array_fill;
 use function array_filter;
 use function array_values;
@@ -293,7 +292,7 @@ final class StravaDataProviderTest extends TestCase
         $this->stravaClient
             ->expects($this->once())
             ->method('getAthleteActivities')
-            ->with(null, (string) ($lastMonday - 86400), 1, 200)
+            ->with(null, (string) ($lastMonday - 1), 1, 200)
             ->willReturn([
                 $this->activity('Run', 3000.0, $lastMonday + 3600),
                 $this->activity('Run', 5000.0, $lastMonday + 6 * 86400 + 3600), // Sunday.
@@ -353,7 +352,7 @@ final class StravaDataProviderTest extends TestCase
         $this->stravaClient
             ->expects($this->once())
             ->method('getAthleteActivities')
-            ->with(null, (string) ($this->mondayThisWeek - 86400), 1, 200)
+            ->with(null, (string) ($this->mondayThisWeek - 1), 1, 200)
             ->willReturn([$this->activity('Run', 5000.0, $this->mondayThisWeek + 3600)]);
 
         $stats = $this->provider->refresh();
@@ -361,28 +360,6 @@ final class StravaDataProviderTest extends TestCase
         self::assertCount(1, $stats);
         self::assertSame(5000.0, $stats[0]->getTotalDistance());
         self::assertSame(5000.0, $stats[0]->getFiveWeekAverage());
-    }
-
-    public function testRefreshPicksUpASecondWorkoutAndLeavesOutTheDayBefore(): void
-    {
-        $this->connectAllowedAthlete();
-
-        // Stored after Monday's morning run; Strava now also has an evening ride, and (fetched from a
-        // day early, for the timezones) Sunday's run of the week before.
-        $this->repository->method('findLatestForAthlete')->willReturn([$this->storedWeek($this->mondayThisWeek, 3000.0)]);
-        $this->repository->method('findBeforeWeek')->willReturn([]);
-        $this->stubActivities([
-            $this->activity('Run', 9000.0, $this->mondayThisWeek - 3600),
-            $this->activity('Run', 3000.0, $this->mondayThisWeek + 3600),
-            $this->activity('Ride', 7000.0, $this->mondayThisWeek + 18 * 3600),
-        ]);
-
-        $stats = $this->provider->refresh();
-
-        // Monday's run and ride, each once; not Sunday's run.
-        self::assertCount(1, $stats);
-        self::assertCount(2, $stats[0]->getActivities());
-        self::assertSame(['Run', 'Ride'], array_column($stats[0]->getActivities(), 'sport_type'));
     }
 
     public function testRefreshWithNothingStoredLoadsTheWholeHistory(): void
