@@ -19,7 +19,6 @@ use League\OAuth2\Client\Token\AccessToken;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use ReflectionProperty;
 use RuntimeException;
 use Strava\API\Client;
 use Symfony\Component\HttpFoundation\Request;
@@ -27,6 +26,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 
+use function array_column;
 use function array_fill;
 use function array_filter;
 use function array_values;
@@ -269,17 +269,16 @@ final class StravaDataProviderTest extends TestCase
         self::assertSame('2026-11-16', $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
     }
 
-    public function testRefreshOnlyFetchesFromTheDayOfTheLastRefresh(): void
+    public function testRefreshOnlyFetchesFromTheLatestStoredWeek(): void
     {
         $this->connectAllowedAthlete();
-        $lastMonday   = $this->mondayThisWeek - self::WEEK;
-        $lastThursday = $lastMonday + 3 * 86400;
+        $lastMonday = $this->mondayThisWeek - self::WEEK;
 
-        // Last week was stored on Thursday, before its Sunday run; this week has a new run.
+        // Last week was stored before its Sunday run; this week has a new run.
         $this->repository
             ->method('findLatestForAthlete')
             ->with(self::ALLOWED_ATHLETE_ID, 1)
-            ->willReturn([$this->storedWeek($lastMonday, 3000.0, $lastThursday + 3600)]);
+            ->willReturn([$this->storedWeek($lastMonday, 3000.0)]);
         $this->repository
             ->expects($this->once())
             ->method('findBeforeWeek')
@@ -294,10 +293,9 @@ final class StravaDataProviderTest extends TestCase
         $this->stravaClient
             ->expects($this->once())
             ->method('getAthleteActivities')
-            // From Wednesday: Strava filters by the UTC start, the day before covers every timezone.
-            ->with(null, (string) ($lastThursday - 86400), 1, 200)
+            ->with(null, (string) ($lastMonday - 86400), 1, 200)
             ->willReturn([
-                $this->activity('Run', 3000.0, $lastThursday - 3600), // Wednesday: stored already.
+                $this->activity('Run', 3000.0, $lastMonday + 3600),
                 $this->activity('Run', 5000.0, $lastMonday + 6 * 86400 + 3600), // Sunday.
                 $this->activity('Run', 6000.0, $this->mondayThisWeek + 3600),
             ]);
@@ -365,36 +363,26 @@ final class StravaDataProviderTest extends TestCase
         self::assertSame(5000.0, $stats[0]->getFiveWeekAverage());
     }
 
-    public function testRefreshKeepsASecondWorkoutOnTheDayOfTheLastRefresh(): void
+    public function testRefreshPicksUpASecondWorkoutAndLeavesOutTheDayBefore(): void
     {
         $this->connectAllowedAthlete();
-        $lastMonday   = $this->mondayThisWeek - self::WEEK;
-        $lastThursday = $lastMonday + 3 * 86400;
 
-        // Stored on Thursday after the morning run: Monday's run and Thursday's morning run.
-        $stored = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable(gmdate('Y-m-d', $lastMonday)));
-        $stored->update(7000.0, 0.0, [], 2, [
-            $this->activity('Run', 3000.0, $lastMonday + 3600),
-            $this->activity('Run', 4000.0, $lastThursday + 8 * 3600),
-        ]);
-        (new ReflectionProperty(StravaWeeklyStat::class, 'updatedAt'))
-            ->setValue($stored, new DateTimeImmutable('@' . ($lastThursday + 10 * 3600)));
-        $this->repository->method('findLatestForAthlete')->willReturn([$stored]);
+        // Stored after Monday's morning run; Strava now also has an evening ride, and (fetched from a
+        // day early, for the timezones) Sunday's run of the week before.
+        $this->repository->method('findLatestForAthlete')->willReturn([$this->storedWeek($this->mondayThisWeek, 3000.0)]);
         $this->repository->method('findBeforeWeek')->willReturn([]);
-
-        // Strava has Monday's run too, but it is not fetched again.
         $this->stubActivities([
-            $this->activity('Run', 3000.0, $lastMonday + 3600),
-            $this->activity('Run', 4000.0, $lastThursday + 8 * 3600),
-            $this->activity('Ride', 8000.0, $lastThursday + 18 * 3600), // The second workout.
+            $this->activity('Run', 9000.0, $this->mondayThisWeek - 3600),
+            $this->activity('Run', 3000.0, $this->mondayThisWeek + 3600),
+            $this->activity('Ride', 7000.0, $this->mondayThisWeek + 18 * 3600),
         ]);
 
         $stats = $this->provider->refresh();
 
-        // Monday's run, Thursday's run and Thursday's ride, each once.
-        self::assertSame(gmdate('Y-m-d', $lastMonday), $stats[1]->getFirstDayOfWeek()->format('Y-m-d'));
-        self::assertCount(3, $stats[1]->getActivities());
-        self::assertSame(0.0, $stats[0]->getTotalDistance());
+        // Monday's run and ride, each once; not Sunday's run.
+        self::assertCount(1, $stats);
+        self::assertCount(2, $stats[0]->getActivities());
+        self::assertSame(['Run', 'Ride'], array_column($stats[0]->getActivities(), 'sport_type'));
     }
 
     public function testRefreshWithNothingStoredLoadsTheWholeHistory(): void
@@ -641,13 +629,10 @@ final class StravaDataProviderTest extends TestCase
         }
     }
 
-    /** A stored week with one run on Monday, last refreshed at $updatedAt (default: that Monday). */
-    private function storedWeek(int $monday, float $runDistance, int|null $updatedAt = null): StravaWeeklyStat
+    private function storedWeek(int $monday, float $runDistance): StravaWeeklyStat
     {
         $stat = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable(gmdate('Y-m-d', $monday)));
         $stat->update($runDistance, 0.0, [], 1, [$this->activity('Run', $runDistance, $monday + 3600)]);
-        (new ReflectionProperty(StravaWeeklyStat::class, 'updatedAt'))
-            ->setValue($stat, new DateTimeImmutable('@' . ($updatedAt ?? $monday)));
 
         return $stat;
     }

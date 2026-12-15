@@ -14,7 +14,7 @@
                     data-live-action-param="refresh"
                     data-loading="action(refresh)|addClass(is-loading)"
                     class="button is-small mb-0"
-                    title="Fetch the activities since the last refresh from Strava"
+                    title="Fetch the latest week from Strava"
                 >
                     <span class="icon"><i class="fas fa-arrows-rotate"></i></span>
                     <span>Refresh</span>
@@ -31,6 +31,10 @@
                 </button>
             </div>
         </div>
+
+        {% if this.actionError %}
+            <div class="notification is-danger is-light">{{ this.actionError }}</div>
+        {% endif %}
 
         {% if weeklyStats is empty %}
             <div class="notification is-info is-light">

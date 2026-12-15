@@ -54,6 +54,9 @@ const MAX_VIEW_WEEKS = 260;
 const WHEEL_PIXELS = 100;
 const MAX_WHEEL_PIXELS = 24;
 
+// A pinch zooms while the fingers are at least this far apart sideways.
+const MIN_PINCH_PIXELS = 10;
+
 // Panned or zoomed to within this many weeks of the first or last week: more are loaded.
 const EDGE_WEEKS = 2;
 
@@ -218,12 +221,13 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
         };
 
         // Pinch: from the view, the fingers' distance and the week between them when the second finger
-        // touched. One finger pans (the zoom plugin).
+        // touched. One finger pans (the zoom plugin). Only a sideways pinch zooms (the weeks are
+        // sideways), by the fingers' sideways distance.
         const touches = new Map();
         let pinch = null;
         const fingers = () => {
             const [a, b] = [...touches.values()];
-            return { middle: (a.x + b.x) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+            return { middle: (a.x + b.x) / 2, distance: Math.abs(a.x - b.x), sideways: Math.abs(a.x - b.x) >= Math.abs(a.y - b.y) };
         };
         const onPointerDown = (event) => {
             if (event.pointerType !== 'touch' || touches.size >= 2) {
@@ -233,8 +237,8 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
             if (touches.size === 2 && chart.data.labels.length > 0) {
                 hideTooltip(chart);
                 const { start, count } = view();
-                const { middle, distance } = fingers();
-                pinch = { focus: start + at(middle) * count, count, distance };
+                const { middle, distance, sideways } = fingers();
+                pinch = sideways && distance >= MIN_PINCH_PIXELS ? { focus: start + at(middle) * count, count, distance } : null;
             }
         };
         const followPinch = (event) => {
@@ -243,7 +247,8 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
             }
             touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
             const { middle, distance } = pinch && touches.size === 2 ? fingers() : {};
-            if (distance > 0) {
+            // Fingers (nearly) above each other: no zoom until they move apart again.
+            if (distance >= MIN_PINCH_PIXELS) {
                 zoomTo(pinch.focus, at(middle), (pinch.count * pinch.distance) / distance);
             }
         };
