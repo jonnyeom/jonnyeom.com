@@ -62,9 +62,8 @@ class WeeklyStatsTable extends AbstractController
     }
 
     /**
-     * Fetches the latest stored week and any week after it from Strava and stores them; also run
-     * when the page opens. The re-render then reads the
-     * stats from the database.
+     * Fetches the latest week(s) from Strava and stores them; also run when the page opens. The
+     * re-render then reads the stats from the database.
      */
     #[LiveAction]
     public function refresh(): RedirectResponse|null
