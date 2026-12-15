@@ -238,7 +238,9 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
                 hideTooltip(chart);
                 const { start, count } = view();
                 const { middle, distance, sideways } = fingers();
-                pinch = sideways && distance >= MIN_PINCH_PIXELS ? { focus: start + at(middle) * count, count, distance } : null;
+                pinch = sideways && distance >= MIN_PINCH_PIXELS
+                    ? { focus: start + at(middle) * count, count, distance, shown: { min: chart.scales.x.min, max: chart.scales.x.max } }
+                    : null;
             }
         };
         const followPinch = (event) => {
@@ -249,7 +251,13 @@ export default function PlanChart({ weeks, currentWeek, yMax = Y_MAX, onNearStar
             const { middle, distance } = pinch && touches.size === 2 ? fingers() : {};
             // Fingers (nearly) above each other: no zoom until they move apart again.
             if (distance >= MIN_PINCH_PIXELS) {
-                zoomTo(pinch.focus, at(middle), (pinch.count * pinch.distance) / distance);
+                // Weeks loaded before the view while pinching moved it (by index): the focus moves along.
+                const { min, max } = chart.scales.x;
+                const shift = min - pinch.shown.min;
+                if (shift !== 0 && max - pinch.shown.max === shift) {
+                    pinch.focus += shift;
+                }
+                pinch.shown = zoomTo(pinch.focus, at(middle), (pinch.count * pinch.distance) / distance);
             }
         };
         const onPointerUp = (event) => {

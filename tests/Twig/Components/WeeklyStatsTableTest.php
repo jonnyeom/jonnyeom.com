@@ -273,7 +273,8 @@ final class WeeklyStatsTableTest extends KernelTestCase
             ->call($action)
             ->render();
 
-        $this->assertStringContainsString('Could not update from Strava: Strava is down', $rendered);
+        $this->assertStringContainsString('Could not update the stats. Try again later.', $rendered);
+        $this->assertStringNotContainsString('Strava is down', $rendered);
         // The stored weeks and the buttons stay, to try again.
         $this->assertStringContainsString('Load more', $rendered);
         $this->assertStringContainsString('data-live-action-param="refresh"', $rendered);
@@ -285,6 +286,24 @@ final class WeeklyStatsTableTest extends KernelTestCase
     public static function stravaActions(): array
     {
         return ['refresh' => ['refresh'], 'reset' => ['reset']];
+    }
+
+    public function testAFailedRefreshIsLogged(): void
+    {
+        $this->stravaDataProvider->method('refresh')->willThrowException(new RuntimeException('Strava is down'));
+        $this->stravaDataProvider->method('getStoredWeeklyStats')->willReturn($this->buildWeeklyStats(3));
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger
+            ->expects($this->once())
+            ->method('error')
+            ->with($this->stringContains('Strava is down'));
+
+        $component = new WeeklyStatsTable($this->stravaDataProvider, $logger);
+        $component->refresh();
+
+        $this->assertSame('Could not update the stats. Try again later.', $component->getActionError());
+        $this->assertNull($component->getError());
     }
 
     public function testAFailedRefreshDoesNotReloadTheChart(): void

@@ -8,13 +8,15 @@ import { getComponent } from '@symfony/ux-live-component';
  * <div data-controller="strava-refresh">{{ component('WeeklyStatsTable') }}</div>
  */
 export default class extends Controller {
-    async connect() {
+    connect() {
         const element = this.element.querySelector('[data-controller~="live"]');
         if (!element) {
             return;
         }
 
-        const component = await getComponent(element);
-        component.action('refresh');
+        // No live component (it didn't connect): the stored weeks stay, Refresh still works.
+        getComponent(element)
+            .then((component) => component.action('refresh'))
+            .catch(() => {});
     }
 }

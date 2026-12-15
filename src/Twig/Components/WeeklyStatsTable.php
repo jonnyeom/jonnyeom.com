@@ -165,9 +165,9 @@ class WeeklyStatsTable extends AbstractController
             return $this->redirectToRoute('strava_connect_entry');
         }
 
-        // The stored weeks are unchanged (Reset replaces them in one transaction): still shown.
+        // The stored weeks stay shown. The details (e.g. a database error) only go to the log.
         $this->logger->error('Strava stats error: ' . $e->getMessage(), ['exception' => $e]);
-        $this->actionError = 'Could not update from Strava: ' . $e->getMessage();
+        $this->actionError = 'Could not update the stats. Try again later.';
 
         return null;
     }
