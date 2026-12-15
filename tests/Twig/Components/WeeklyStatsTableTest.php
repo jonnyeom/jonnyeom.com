@@ -206,11 +206,11 @@ final class WeeklyStatsTableTest extends KernelTestCase
 
         $this->assertStringContainsString('Refresh', $rendered);
         $this->assertStringContainsString('Reset', $rendered);
-        $this->assertStringNotContainsString('Updated the latest week', $rendered);
+        $this->assertStringNotContainsString('Updated with fresh Strava data', $rendered);
 
         $rendered = (string) $component->call('refresh')->render();
 
-        $this->assertStringContainsString('Updated the latest week with fresh Strava data', $rendered);
+        $this->assertStringContainsString('Updated with fresh Strava data', $rendered);
         $this->assertStringNotContainsString('is-danger', $rendered);
     }
 
@@ -260,19 +260,50 @@ final class WeeklyStatsTableTest extends KernelTestCase
         ];
     }
 
-    public function testOtherRefreshErrorsAreShownOnThePage(): void
+    #[DataProvider('stravaActions')]
+    public function testOtherRefreshOrResetErrorsAreShownAboveTheStoredWeeks(string $action): void
     {
         $this->stravaDataProvider
             ->expects($this->once())
-            ->method('refresh')
-            ->willThrowException(new RuntimeException('database is down'));
+            ->method($action)
+            ->willThrowException(new RuntimeException('Strava is down'));
+        $this->stravaDataProvider->method('getStoredWeeklyStats')->willReturn($this->buildWeeklyStats(3));
 
         $rendered = (string) $this->createComponentWithMockedProvider()
-            ->call('refresh')
+            ->call($action)
             ->render();
 
-        $this->assertStringContainsString('Application error: database is down', $rendered);
-        $this->assertStringNotContainsString('Updated the latest week', $rendered);
+        $this->assertStringContainsString('Could not update the stats. Try again later.', $rendered);
+        $this->assertStringNotContainsString('Strava is down', $rendered);
+        // The stored weeks and the buttons stay, to try again.
+        $this->assertStringContainsString('Load more', $rendered);
+        $this->assertStringContainsString('data-live-action-param="refresh"', $rendered);
+        $this->assertStringNotContainsString('No stored data yet', $rendered);
+        $this->assertStringNotContainsString('Updated with fresh Strava data', $rendered);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function stravaActions(): array
+    {
+        return ['refresh' => ['refresh'], 'reset' => ['reset']];
+    }
+
+    public function testAFailedRefreshIsLogged(): void
+    {
+        $this->stravaDataProvider->method('refresh')->willThrowException(new RuntimeException('Strava is down'));
+        $this->stravaDataProvider->method('getStoredWeeklyStats')->willReturn($this->buildWeeklyStats(3));
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger
+            ->expects($this->once())
+            ->method('error')
+            ->with($this->stringContains('Strava is down'));
+
+        $component = new WeeklyStatsTable($this->stravaDataProvider, $logger);
+        $component->refresh();
+
+        $this->assertSame('Could not update the stats. Try again later.', $component->getActionError());
+        $this->assertNull($component->getError());
     }
 
     public function testAFailedRefreshDoesNotReloadTheChart(): void

@@ -8,7 +8,8 @@
         </div>
         <div class="container is-max-desktop">
             <div class="content">
-                {{ component('WeeklyStatsTable') }}
+                {# Refreshes from Strava on opening the page. #}
+                <div data-controller="strava-refresh">{{ component('WeeklyStatsTable') }}</div>
 
                 <div class=" is-flex is-align-items-center is-justify-content-center mt-5">
                     <img src="{{ asset('images/strava/api/powered by Strava/pwrdBy_strava_light/api_logo_pwrdBy_strava_horiz_light.svg') }}" alt="Powered by Strava" width="150"/>

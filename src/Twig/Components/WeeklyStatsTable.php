@@ -46,6 +46,9 @@ class WeeklyStatsTable extends AbstractController
     /** Confirmation shown after a successful refresh or reset. */
     private string|null $notice = null;
 
+    /** Refresh or Reset failed (e.g. Strava is down): shown above the stored weeks, which stay. */
+    private string|null $actionError = null;
+
     public function __construct(
         private readonly StravaDataProvider $stravaDataProvider,
         private readonly LoggerInterface $logger,
@@ -59,15 +62,15 @@ class WeeklyStatsTable extends AbstractController
     }
 
     /**
-     * Fetches the latest week(s) from Strava and stores them. The re-render then reads the
-     * stats from the database.
+     * Fetches the latest week(s) from Strava and stores them; also run when the page opens. The
+     * re-render then reads the stats from the database.
      */
     #[LiveAction]
     public function refresh(): RedirectResponse|null
     {
         try {
             $this->stravaDataProvider->refresh();
-            $this->notice = 'Updated the latest week with fresh Strava data';
+            $this->notice = 'Updated with fresh Strava data';
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
         } catch (Throwable $e) {
             return $this->handleStravaActionError($e);
@@ -116,6 +119,11 @@ class WeeklyStatsTable extends AbstractController
         return $this->error === null && count($this->getWeeklyStats()) < $this->visibleWeeks;
     }
 
+    public function getActionError(): string|null
+    {
+        return $this->actionError;
+    }
+
     public function getError(): string|null
     {
         $this->load();
@@ -141,7 +149,7 @@ class WeeklyStatsTable extends AbstractController
 
     /**
      * Refresh / Reset could not reach Strava (not connected, no stored token, or the token was
-     * rejected): send the visitor to the connect page. Other errors are shown on the page.
+     * rejected): send the visitor to the connect page. Other errors are shown above the stored weeks.
      */
     private function handleStravaActionError(Throwable $e): RedirectResponse|null
     {
@@ -157,7 +165,9 @@ class WeeklyStatsTable extends AbstractController
             return $this->redirectToRoute('strava_connect_entry');
         }
 
-        $this->handleError($e);
+        // The stored weeks stay shown. The details (e.g. a database error) only go to the log.
+        $this->logger->error('Strava stats error: ' . $e->getMessage(), ['exception' => $e]);
+        $this->actionError = 'Could not update the stats. Try again later.';
 
         return null;
     }

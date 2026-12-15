@@ -32,6 +32,10 @@
             </div>
         </div>
 
+        {% if this.actionError %}
+            <div class="notification is-danger is-light">{{ this.actionError }}</div>
+        {% endif %}
+
         {% if weeklyStats is empty %}
             <div class="notification is-info is-light">
                 No stored data yet. Click <b>Refresh</b> or <b>Reset</b> to load your activities from Strava.
