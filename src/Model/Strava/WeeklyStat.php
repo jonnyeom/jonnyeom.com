@@ -138,11 +138,13 @@ class WeeklyStat implements IteratorAggregate
         $activities = [];
         foreach ($this->stats as $dailyStat) {
             foreach ($dailyStat->getActivities() as $activity) {
-                $activities[] = [
+                $reduced = [
                     'sport_type' => $activity['sport_type'],
                     'distance' => (float) $activity['distance'],
                     'start_date_local' => $activity['start_date_local'],
                 ];
+
+                $activities[] = isset($activity['id']) ? ['id' => (int) $activity['id']] + $reduced : $reduced;
             }
         }
 

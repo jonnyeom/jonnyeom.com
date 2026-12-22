@@ -6,6 +6,7 @@ namespace App\Entity;
 
 use App\Enum\SportType;
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\IsoWeek;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -115,7 +116,7 @@ class StravaDayPlan
     /** Mon..Sun */
     public function getDay(): string
     {
-        return $this->date->format('D');
+        return IsoWeek::day($this->date);
     }
 
     /** @return list<StravaPlannedActivity> */

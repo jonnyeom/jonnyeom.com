@@ -34,11 +34,15 @@ final class UnchangedEntitiesDatabaseTest extends KernelTestCase
         try {
             $monday = new DateTimeImmutable('2035-01-01');
             $stat   = new StravaWeeklyStat(self::ATHLETE_ID, $monday);
-            $stat->update(1.5, 2.5, ['2035-01-01' => 1.5], 1);
+            $stat->update(1.5, 2.5, [
+                ['id' => 12345678901, 'sport_type' => 'VirtualRide', 'distance' => 5012.3, 'start_date_local' => '2035-01-02T07:30:00Z'],
+            ]);
+            $plan = new StravaWeeklyPlan(self::ATHLETE_ID, $monday);
+            $plan->update(['Tue' => ['Bike' => 20.5]], null, ['Tue' => 'FTP ride']);
 
             $entities = [
                 new StravaToken(self::ATHLETE_ID, new AccessToken(['access_token' => 'a', 'refresh_token' => 'r', 'expires' => 1])),
-                new StravaWeeklyPlan(self::ATHLETE_ID, $monday),
+                $plan,
                 $stat,
             ];
             foreach ($entities as $entity) {
@@ -57,6 +61,28 @@ final class UnchangedEntitiesDatabaseTest extends KernelTestCase
                 $unitOfWork->computeChangeSets();
                 self::assertSame([], $unitOfWork->getEntityChangeSet($read), $entity::class);
             }
+
+            // The days and activities of the plan and the stat, too.
+            $plan = $entityManager->find(StravaWeeklyPlan::class, $plan->getId());
+            $stat = $entityManager->find(StravaWeeklyStat::class, $stat->getId());
+            self::assertNotNull($plan);
+            self::assertNotNull($stat);
+            $rows = [];
+            foreach ($plan->getDayPlans() as $dayPlan) {
+                $rows = [...$rows, $dayPlan, ...$dayPlan->getActivities()];
+            }
+
+            foreach ($stat->getDayStats() as $dayStat) {
+                $rows = [...$rows, $dayStat, ...$dayStat->getActivities()];
+            }
+
+            self::assertCount(4, $rows);
+            $unitOfWork->computeChangeSets();
+            foreach ($rows as $row) {
+                self::assertSame([], $unitOfWork->getEntityChangeSet($row), $row::class);
+            }
+
+            self::assertSame(12345678901, $stat->getDayStat('Tue')?->getActivities()[0]->getStravaId());
         } finally {
             $connection->rollBack();
         }

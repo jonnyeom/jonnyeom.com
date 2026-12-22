@@ -11,7 +11,11 @@ use function array_map;
 use function array_unique;
 use function round;
 
-/** @phpstan-type Activity array{sport_type: string, distance: float, start_date_local: string} */
+/**
+ * A Strava activity, reduced to what the stats need (`id`: Strava's activity id).
+ *
+ * @phpstan-type Activity array{id?: int, sport_type: string, distance: float, start_date_local: string}
+ */
 class DailyStat
 {
     /** @var array<int, Activity> $activities */

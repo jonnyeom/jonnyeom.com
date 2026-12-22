@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Service\Strava;
 
+use App\Entity\StravaActivity;
+use App\Entity\StravaDayStat;
 use App\Entity\StravaWeeklyStat;
 use App\Model\Strava\WeeklyStat;
 use App\Repository\StravaWeeklyStatRepository;
@@ -13,6 +15,8 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+
+use function array_map;
 
 /**
  * Integration tests against a real database (Postgres in CI, see .github/workflows/ci.yml).
@@ -63,8 +67,7 @@ final class WeeklyStatRecorderTest extends KernelTestCase
         self::assertSame(5000.0, $stat->getTotalDistance());
         self::assertSame(6500.0, $stat->getFiveWeekAverage());
         self::assertSame(1, $stat->getActivityCount());
-        self::assertEquals(5000.0, $stat->getDailyDistances()['Mon']);
-        self::assertEquals(0.0, $stat->getDailyDistances()['Tue']);
+        self::assertSame(['Mon' => ['Run' => 3.11]], $stat->getDays());
 
         self::assertCount(1, $stat->getActivities());
         self::assertSame('Run', $stat->getActivities()[0]['sport_type']);
@@ -78,7 +81,7 @@ final class WeeklyStatRecorderTest extends KernelTestCase
 
         $stat = $this->findWeek(self::ATHLETE_ID, '2026-11-09');
         self::assertSame(8000.0, $stat->getTotalDistance());
-        self::assertEquals(8000.0, $stat->getDailyDistances()['Wed']);
+        self::assertSame(['Wed' => ['Run' => 4.97]], $stat->getDays());
     }
 
     public function testRecordingTheSameWeekAgainUpdatesInsteadOfAddingADuplicate(): void
@@ -209,6 +212,68 @@ final class WeeklyStatRecorderTest extends KernelTestCase
         self::assertSame('2026-11-09', $before[0]->getWeekStart()->format('Y-m-d'));
         self::assertSame('2026-11-02', $before[1]->getWeekStart()->format('Y-m-d'));
         self::assertSame('2026-10-26', $before[2]->getWeekStart()->format('Y-m-d'));
+    }
+
+    public function testStoresTheDaysAndActivitiesWithStravasId(): void
+    {
+        $week = new WeeklyStat('2026-12-21');
+        $week->addStravaActivity(['id' => 16000000001, 'sport_type' => 'VirtualRide', 'distance' => 32186.8, 'start_date_local' => '2026-12-22T07:00:00Z']);
+        $week->addStravaActivity(['id' => 16000000002, 'sport_type' => 'Walk', 'distance' => 2000.0, 'start_date_local' => '2026-12-22T12:00:00Z']);
+        $this->recorder->record(self::ATHLETE_ID, [$week]);
+        $this->entityManager->clear();
+
+        $stat = $this->repository->findOneByAthleteAndIsoWeek(self::ATHLETE_ID, 2026, 52);
+        self::assertNotNull($stat);
+        self::assertSame('2026-12-21', $stat->getWeekStart()->format('Y-m-d'));
+        $tuesday = $stat->getDayStat('Tue');
+        self::assertNotNull($tuesday);
+        self::assertSame([16000000001, 16000000002], array_map(static fn (StravaActivity $activity): int|null => $activity->getStravaId(), $tuesday->getActivities()));
+        self::assertSame(['Bike' => 20.0], $tuesday->getSports());
+        self::assertNull($this->repository->findOneByAthleteAndIsoWeek(self::ATHLETE_ID, 2026, 53));
+    }
+
+    public function testRefreshingAWeekReplacesItsActivities(): void
+    {
+        $this->recorder->record(self::ATHLETE_ID, [
+            $this->weeklyStat('2026-11-16', [['Run', 5000.0, '2026-11-16T08:00:00Z'], ['Run', 3000.0, '2026-11-17T08:00:00Z']], 0.0),
+        ]);
+        $this->entityManager->clear();
+
+        // Tuesday's run was deleted on Strava, a ride was added on Monday.
+        $this->recorder->record(self::ATHLETE_ID, [
+            $this->weeklyStat('2026-11-16', [['Run', 5000.0, '2026-11-16T08:00:00Z'], ['Ride', 35000.0, '2026-11-16T17:00:00Z']], 0.0),
+        ]);
+        $this->entityManager->clear();
+
+        $stat = $this->findWeek(self::ATHLETE_ID, '2026-11-16');
+        self::assertSame(['Mon'], array_map(static fn (StravaDayStat $day): string => $day->getDay(), $stat->getDayStats()));
+        self::assertCount(2, $stat->getActivities());
+        $connection = $this->entityManager->getConnection();
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM strava_day_stat'));
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM strava_activity'));
+    }
+
+    public function testTheLimitedFindersCountWeeksNotActivities(): void
+    {
+        $activities = static fn (string $monday): array => [
+            ['Run', 5000.0, $monday . 'T08:00:00Z'],
+            ['Run', 3000.0, $monday . 'T18:00:00Z'],
+            ['Swim', 1000.0, $monday . 'T12:00:00Z'],
+        ];
+        $this->recorder->record(self::ATHLETE_ID, [
+            $this->weeklyStat('2026-11-02', $activities('2026-11-02'), 0.0),
+            $this->weeklyStat('2026-11-09', $activities('2026-11-09'), 0.0),
+            $this->weeklyStat('2026-11-16', $activities('2026-11-16'), 0.0),
+        ]);
+        $this->entityManager->clear();
+
+        $latest = $this->repository->findLatestForAthlete(self::ATHLETE_ID, 2);
+        self::assertSame(['2026-11-16', '2026-11-09'], array_map(static fn (StravaWeeklyStat $week): string => $week->getWeekStart()->format('Y-m-d'), $latest));
+        self::assertSame([3, 3], array_map(static fn (StravaWeeklyStat $week): int => $week->getActivityCount(), $latest));
+
+        $before = $this->repository->findBeforeWeek(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'), 2);
+        self::assertSame(['2026-11-09', '2026-11-02'], array_map(static fn (StravaWeeklyStat $week): string => $week->getWeekStart()->format('Y-m-d'), $before));
+        self::assertSame([3, 3], array_map(static fn (StravaWeeklyStat $week): int => $week->getActivityCount(), $before));
     }
 
     private function findWeek(int $athleteId, string $weekStart): StravaWeeklyStat

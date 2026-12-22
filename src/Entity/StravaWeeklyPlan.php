@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\IsoWeek;
 use App\Repository\StravaWeeklyPlanRepository;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -33,7 +34,7 @@ use function usort;
 #[ORM\UniqueConstraint(name: 'uniq_strava_weekly_plan_athlete_year_week_number', columns: ['athlete_id', 'year', 'week_number'])]
 class StravaWeeklyPlan
 {
-    public const array DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    public const array DAYS = IsoWeek::DAYS;
 
     public const int MAX_NOTES_LENGTH = 2000;
 
@@ -72,8 +73,8 @@ class StravaWeeklyPlan
         }
 
         $this->weekStart  = $weekStart->setTime(0, 0);
-        $this->year       = (int) $weekStart->format('o');
-        $this->weekNumber = (int) $weekStart->format('W');
+        $this->year       = IsoWeek::year($weekStart);
+        $this->weekNumber = IsoWeek::weekNumber($weekStart);
         $this->dayPlans   = new ArrayCollection();
         $this->updatedAt  = new DateTimeImmutable();
     }

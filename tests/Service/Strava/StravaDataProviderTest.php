@@ -108,7 +108,7 @@ final class StravaDataProviderTest extends TestCase
         $this->session->set(AthleteGuard::SESSION_KEY, self::ALLOWED_ATHLETE_ID);
 
         $stored = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
-        $stored->update(5000.0, 6500.0, ['Mon' => 5000.0], 1, [
+        $stored->update(5000.0, 6500.0, [
             ['sport_type' => 'Run', 'distance' => 5000.0, 'start_date_local' => '2026-11-16T08:00:00Z'],
         ]);
 
@@ -236,11 +236,11 @@ final class StravaDataProviderTest extends TestCase
     {
         // Stored with stale totals and averages (e.g. an old bike weighting).
         $first = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-09'));
-        $first->update(11666.7, 11666.7, [], 1, [
+        $first->update(11666.7, 11666.7, [
             ['sport_type' => 'Ride', 'distance' => 35000.0, 'start_date_local' => '2026-11-09T08:00:00Z'],
         ]);
         $second = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
-        $second->update(0.0, 0.0, [], 0, []);
+        $second->update(0.0, 0.0, []);
 
         $this->repository
             ->expects($this->once())
@@ -609,7 +609,7 @@ final class StravaDataProviderTest extends TestCase
     private function storedWeek(int $monday, float $runDistance): StravaWeeklyStat
     {
         $stat = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable(gmdate('Y-m-d', $monday)));
-        $stat->update($runDistance, 0.0, [], 1, [$this->activity('Run', $runDistance, $monday + 3600)]);
+        $stat->update($runDistance, 0.0, [$this->activity('Run', $runDistance, $monday + 3600)]);
 
         return $stat;
     }

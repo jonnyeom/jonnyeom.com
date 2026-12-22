@@ -48,4 +48,22 @@ class WeeklyStatTest extends TestCase
         $this->assertSame(9.3, $weeklyStat->getTotalMiles());
         $this->assertSame('1.01', $weeklyStat->getDate());
     }
+
+    public function testActivitiesKeepWhatTheStatsNeedWithStravasId(): void
+    {
+        $weeklyStat = new WeeklyStat('2026-11-16');
+        $weeklyStat->addStravaActivity([
+            'id' => 2001,
+            'name' => 'Morning Run',
+            'sport_type' => 'Run',
+            'distance' => 5012.3,
+            'start_date_local' => '2026-11-16T08:00:00Z',
+        ]);
+        $weeklyStat->addStravaActivity(['sport_type' => 'Swim', 'distance' => 1000, 'start_date_local' => '2026-11-18T07:00:00Z']);
+
+        $this->assertSame([
+            ['id' => 2001, 'sport_type' => 'Run', 'distance' => 5012.3, 'start_date_local' => '2026-11-16T08:00:00Z'],
+            ['sport_type' => 'Swim', 'distance' => 1000.0, 'start_date_local' => '2026-11-18T07:00:00Z'],
+        ], $weeklyStat->getActivities());
+    }
 }

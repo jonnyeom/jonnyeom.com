@@ -59,7 +59,7 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->manager->save(self::OTHER_ATHLETE_ID, $week, ['Mon' => ['Run' => 9]], null);
 
         $stat = new StravaWeeklyStat(self::ATHLETE_ID, $week);
-        $stat->update(16093.4, 8046.7, ['Mon' => 16093.4], 1);
+        $stat->update(16093.4, 8046.7);
         $this->entityManager->persist($stat);
         $this->entityManager->flush();
         $this->entityManager->clear();
@@ -117,7 +117,7 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5]], 'Easy');
 
         $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
-        $stat->update(16093.4, 8046.7, ['Mon' => 16093.4], 1);
+        $stat->update(16093.4, 8046.7);
         $this->entityManager->persist($stat);
         $this->entityManager->flush();
         $this->entityManager->clear();
@@ -185,6 +185,19 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         self::assertSame(['Run' => 6.0], $weeks[0]['days']['Thu']);
         self::assertStringStartsWith('Easy spin', $weeks[0]['dayNotes']['Wed']);
         self::assertArrayNotHasKey('Mon', $weeks[1]['days']);
+    }
+
+    public function testFindsAPlanByIsoWeek(): void
+    {
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-12-28'), ['Tue' => ['Bike' => 20]], null, ['Tue' => 'FTP ride']);
+        $this->entityManager->clear();
+
+        $plan = $this->repository->findOneByAthleteAndIsoWeek(self::ATHLETE_ID, 2026, 53);
+        self::assertNotNull($plan);
+        self::assertSame('2026-12-28', $plan->getWeekStart()->format('Y-m-d'));
+        self::assertSame('FTP ride', $plan->getDayPlan('Tue')?->getNotes());
+        self::assertNull($this->repository->findOneByAthleteAndIsoWeek(self::OTHER_ATHLETE_ID, 2026, 53));
+        self::assertNull($this->repository->findOneByAthleteAndIsoWeek(self::ATHLETE_ID, 2027, 1));
     }
 
     public function testParseWeekStart(): void

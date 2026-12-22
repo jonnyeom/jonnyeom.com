@@ -61,8 +61,6 @@ class WeeklyStatRecorder
             $entity->update(
                 $weeklyStat->getTotalDistance(),
                 $weeklyStat->getFiveWeekAverage(),
-                $weeklyStat->getDailyDistances(),
-                $weeklyStat->getActivityCount(),
                 $weeklyStat->getActivities(),
             );
         }
