@@ -30,12 +30,12 @@ use function trim;
  * Weekly plans as CSV, to edit them in a spreadsheet (Google Sheets, Excel, Numbers).
  *
  * One row per week: Week (the Monday), then the miles of each day and sport ("Mon Run", "Mon Bike",
- * ... "Sun Tennis"), then Notes. Only the planned activities: no Strava actuals or other computed
- * values. Import ignores unknown columns, but needs all of these: a row replaces its week's plan, so
- * a missing column would silently clear data.
+ * ... "Sun Tennis"), then Notes, then the notes of each day ("Mon Notes" ... "Sun Notes"). Only the
+ * planned activities: no Strava actuals or other computed values. Import ignores unknown columns, but
+ * needs all of these: a row replaces its week's plan, so a missing column would silently clear data.
  *
  * @phpstan-import-type WeekPlanView from WeeklyPlanManager
- * @phpstan-type ImportedPlan array{days: array<string, array<string, float>>, notes: string|null}
+ * @phpstan-type ImportedPlan array{days: array<string, array<string, float>>, notes: string|null, dayNotes: array<string, string>}
  */
 class WeeklyPlanCsv
 {
@@ -50,7 +50,7 @@ class WeeklyPlanCsv
             return '';
         }
 
-        fputcsv($stream, [self::WEEK, ...self::dayColumns(), self::NOTES], escape: '');
+        fputcsv($stream, [self::WEEK, ...self::dayColumns(), self::NOTES, ...self::dayNoteColumns()], escape: '');
 
         foreach ($weeks as $week) {
             $row = [$week['weekStart']];
@@ -61,6 +61,9 @@ class WeeklyPlanCsv
             }
 
             $row[] = $week['notes'] ?? '';
+            foreach (StravaWeeklyPlan::DAYS as $day) {
+                $row[] = $week['dayNotes'][$day] ?? '';
+            }
 
             fputcsv($stream, $row, escape: '');
         }
@@ -87,6 +90,7 @@ class WeeklyPlanCsv
                     'Sun' => ['Bike' => 30.0],
                 ],
                 'notes' => 'Base week: easy pace. Empty cells are rest.',
+                'dayNotes' => ['Wed' => 'FTP ride: 6-8 x 5 min at 90-100% of FTP, 1 min easy between'],
                 'actual' => null,
             ],
             [
@@ -100,6 +104,7 @@ class WeeklyPlanCsv
                     'Sun' => ['Bike' => 35.0, 'Tennis' => 1.5],
                 ],
                 'notes' => 'Build week: long run 12 mi.',
+                'dayNotes' => [],
                 'actual' => null,
             ],
         ]);
@@ -137,7 +142,7 @@ class WeeklyPlanCsv
         }
 
         $missing = array_filter(
-            [self::WEEK, ...self::dayColumns(), self::NOTES],
+            [self::WEEK, ...self::dayColumns(), self::NOTES, ...self::dayNoteColumns()],
             static fn (string $name): bool => ! array_key_exists(strtolower($name), $columns),
         );
         if ($missing !== []) {
@@ -175,11 +180,16 @@ class WeeklyPlanCsv
                     }
                 }
 
+                $dayNotes = [];
+                foreach (StravaWeeklyPlan::DAYS as $day) {
+                    $dayNotes[$day] = $cell($day . ' ' . self::NOTES);
+                }
+
                 // Validates the row (distances, notes) like a PUT of the week would.
                 $plan = new StravaWeeklyPlan(0, $weekStart);
-                $plan->update($days, $cell(self::NOTES));
+                $plan->update($days, $cell(self::NOTES), $dayNotes);
 
-                $plans[$key] = ['days' => $plan->getDays(), 'notes' => $plan->getNotes()];
+                $plans[$key] = ['days' => $plan->getDays(), 'notes' => $plan->getNotes(), 'dayNotes' => $plan->getDayNotes()];
             } catch (InvalidPlan $e) {
                 throw new InvalidPlan(sprintf('Row %d: %s', $line, $e->getMessage()), 0, $e);
             }
@@ -212,6 +222,17 @@ class WeeklyPlanCsv
             foreach (SportType::cases() as $sport) {
                 $columns[] = $day . ' ' . $sport->value;
             }
+        }
+
+        return $columns;
+    }
+
+    /** @return list<string> "Mon Notes" ... "Sun Notes" */
+    private static function dayNoteColumns(): array
+    {
+        $columns = [];
+        foreach (StravaWeeklyPlan::DAYS as $day) {
+            $columns[] = $day . ' ' . self::NOTES;
         }
 
         return $columns;

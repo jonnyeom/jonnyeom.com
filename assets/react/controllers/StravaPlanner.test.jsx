@@ -25,7 +25,7 @@ const mockApi = () => {
         if (options.method === 'PUT') {
             const weekStart = url.split('/').pop();
             const body = JSON.parse(options.body);
-            return json({ ...WEEKS.find((w) => w.weekStart === weekStart), days: body.days, notes: body.notes });
+            return json({ ...WEEKS.find((w) => w.weekStart === weekStart), days: body.days, notes: body.notes, dayNotes: body.dayNotes });
         }
         return json({ currentWeek: '2026-11-23', weeks: WEEKS });
     });
@@ -108,6 +108,15 @@ const withNotes = (notes) => {
     const respond = fetchMock.getMockImplementation();
     fetchMock.mockImplementation((url, options) => (url === '/api/strava/plans'
         ? json({ currentWeek: '2026-11-23', weeks: [WEEKS[0], { ...WEEKS[1], notes }, WEEKS[2]] })
+        : respond(url, options)));
+};
+
+// 2026-11-16 has a note on Saturday.
+const withDayNote = () => {
+    mockApi();
+    const respond = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, options) => (url === '/api/strava/plans'
+        ? json({ currentWeek: '2026-11-23', weeks: [{ ...WEEKS[0], dayNotes: { Sat: 'Long ride' } }, WEEKS[1], WEEKS[2]] })
         : respond(url, options)));
 };
 
@@ -307,9 +316,44 @@ describe('StravaPlanner', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: { Tue: { Swim: 1.5 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Tue: { Swim: 1.5 } }, notes: null, dayNotes: {} }],
         ]));
         await waitFor(() => expect(dayCell('2026-11-30', 'Tue')).toHaveTextContent('6'));
+    });
+
+    it('adds notes to a day in the popup', async () => {
+        mockApi();
+        await renderPlanner();
+
+        tap(dayCell('2026-11-30', 'Tue'));
+        const notes = await screen.findByLabelText('Day notes');
+        fireEvent.change(notes, { target: { value: 'FTP ride: 6–8 × 5 min at 90–100% of FTP' } });
+        fireEvent.change(screen.getByLabelText('Bike'), { target: { value: '20' } });
+        // Enter adds a line to the notes instead of closing the popup.
+        fireEvent.keyDown(notes, { key: 'Enter' });
+        expect(screen.getByLabelText('Day notes')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+
+        await waitFor(() => expect(puts()).toEqual([
+            ['/api/strava/plans/2026-11-30', {
+                days: { Tue: { Bike: 20 } },
+                notes: null,
+                dayNotes: { Tue: 'FTP ride: 6–8 × 5 min at 90–100% of FTP' },
+            }],
+        ]));
+        await waitFor(() => expect(dayCell('2026-11-30', 'Tue').querySelector('[aria-label="Has notes"]')).not.toBeNull());
+    });
+
+    it('shows the notes of a day without miles', async () => {
+        fetchMock = vi.fn(() => json({
+            currentWeek: '2026-11-23',
+            weeks: [WEEKS[0], WEEKS[1], { ...WEEKS[2], dayNotes: { Fri: 'Rest, stretch' } }],
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+        await renderPlanner();
+
+        expect(dayCell('2026-11-30', 'Fri').querySelector('[aria-label="Has notes"]')).not.toBeNull();
+        expect(dayCell('2026-11-30', 'Fri').querySelector('.strava-plan-fill')).toBeNull();
     });
 
     it('restores the week when saving fails', async () => {
@@ -353,7 +397,7 @@ describe('StravaPlanner', () => {
 
         await planDay('2026-11-30', 'Mon', '500');
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: { Mon: { Run: 500 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Mon: { Run: 500 } }, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -444,7 +488,7 @@ describe('StravaPlanner', () => {
 
         releaseFirst();
         await waitFor(() => expect(puts()).toHaveLength(2));
-        expect(puts()[1]).toEqual(['/api/strava/plans/2026-11-30', { days: { Mon: { Run: 3 }, Tue: { Run: 4 } }, notes: null }]);
+        expect(puts()[1]).toEqual(['/api/strava/plans/2026-11-30', { days: { Mon: { Run: 3 }, Tue: { Run: 4 } }, notes: null, dayNotes: {} }]);
     });
 
     it('planning a day selects nothing, so another week can be copied next', async () => {
@@ -480,8 +524,8 @@ describe('StravaPlanner', () => {
         expect(window.confirm).toHaveBeenCalledWith('Replace the plan of 11.23 with 11.16?');
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: WEEKS[0].days, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
         ]));
         expect(await screen.findByText('Pasted 11.16 into 11.30, 11.23.')).toBeInTheDocument();
     });
@@ -489,7 +533,7 @@ describe('StravaPlanner', () => {
     it('copies and pastes with Ctrl/⌘+C and Ctrl/⌘+V', async () => {
         mockApi();
         await renderPlanner();
-        const copied = { days: WEEKS[0].days, notes: null };
+        const copied = { days: WEEKS[0].days, notes: null, dayNotes: {} };
 
         // Onto the focused week.
         fireEvent.keyDown(weekCell('2026-11-16'), { key: 'c', ctrlKey: true });
@@ -508,6 +552,60 @@ describe('StravaPlanner', () => {
             ['/api/strava/plans/2026-11-30', copied],
             ['/api/strava/plans/2026-11-23', copied],
         ]);
+    });
+
+    describe('the notes of the days', () => {
+        it('are pasted with their week', async () => {
+            withDayNote();
+            await renderPlanner();
+
+            fireEvent.keyDown(weekCell('2026-11-16'), { key: 'c', ctrlKey: true });
+            await screen.findByText(/Copied 11.16/);
+            fireEvent.keyDown(weekCell('2026-11-30'), { key: 'v', ctrlKey: true });
+
+            await waitFor(() => expect(puts()).toEqual([
+                ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null, dayNotes: { Sat: 'Long ride' } }],
+            ]));
+        });
+
+        it('are pasted with their day', async () => {
+            withDayNote();
+            await renderPlanner();
+
+            fireEvent.keyDown(dayCell('2026-11-16', 'Sat'), { key: 'c', metaKey: true });
+            await screen.findByText(/^Copied Sat 11.16/);
+            fireEvent.keyDown(dayCell('2026-11-30', 'Sat'), { key: 'v', metaKey: true });
+
+            await waitFor(() => expect(puts()).toEqual([
+                ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null, dayNotes: { Sat: 'Long ride' } }],
+            ]));
+        });
+
+        it('are cleared with their week', async () => {
+            withDayNote();
+            await renderPlanner();
+
+            tap(weekCell('2026-11-16'));
+            fireEvent.click(await screen.findByRole('button', { name: 'Clear' }));
+
+            expect(window.confirm).toHaveBeenCalledWith('Clear the plan of 11.16?');
+            await waitFor(() => expect(puts()).toEqual([
+                ['/api/strava/plans/2026-11-16', { days: {}, notes: null, dayNotes: {} }],
+            ]));
+        });
+
+        it('make a week without miles a plan to copy and clear', async () => {
+            mockApi();
+            const respond = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation((url, options) => (url === '/api/strava/plans'
+                ? json({ currentWeek: '2026-11-23', weeks: [WEEKS[0], WEEKS[1], { ...WEEKS[2], dayNotes: { Fri: 'Rest' } }] })
+                : respond(url, options)));
+            await renderPlanner();
+
+            tap(weekCell('2026-11-30'));
+            expect(await screen.findByRole('button', { name: 'Clear' })).toBeEnabled();
+            expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
+        });
     });
 
     it("doesn't paste when the replacement isn't confirmed", async () => {
@@ -534,8 +632,8 @@ describe('StravaPlanner', () => {
         await waitFor(() => expect(puts()).toHaveLength(2));
         // The other days of the weeks stay; nothing planned was replaced.
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null, dayNotes: {} }],
         ]));
         expect(window.confirm).not.toHaveBeenCalled();
         expect(await screen.findByText('Copied Sat 11.16 to Sat 11.30, Sat 11.23.')).toBeInTheDocument();
@@ -559,8 +657,8 @@ describe('StravaPlanner', () => {
         drag('2026-11-30', 'Mon', dayCell('2026-11-16', 'Mon'));
         await waitFor(() => expect(puts()).toHaveLength(3));
         expect(puts().slice(1)).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 3 } }, notes: null }],
-            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 3 }, Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 3 } }, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 3 }, Sat: { Bike: 35 } }, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -581,7 +679,7 @@ describe('StravaPlanner', () => {
 
         // Both days of the week in one save.
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 }, Sun: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 }, Sun: { Bike: 35 } }, notes: null, dayNotes: {} }],
         ]));
         expect(window.confirm).not.toHaveBeenCalled();
         expect(screen.queryByLabelText('Run')).not.toBeInTheDocument();
@@ -600,8 +698,8 @@ describe('StravaPlanner', () => {
         // The copied day is in the range, but doesn't change.
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Sat: { Bike: 35 } }, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-30', { days: { Sat: { Bike: 35 } }, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -615,7 +713,7 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(window.confirm).toHaveBeenCalledWith('Replace Wed 11.23 with Sat 11.16?'));
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Bike: 35 } }, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Bike: 35 } }, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -629,7 +727,7 @@ describe('StravaPlanner', () => {
         await screen.findByText(/^Copied 11.16/);
         fireEvent.keyDown(dayCell('2026-11-30', 'Tue'), { key: 'v', metaKey: true });
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -642,7 +740,7 @@ describe('StravaPlanner', () => {
         tap(dayCell('2026-11-23', 'Mon'), { metaKey: true });
 
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: { Mon: { Run: 3 } }, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: { Mon: { Run: 3 } }, notes: null, dayNotes: {} }],
         ]));
         await waitFor(() => expect(screen.queryByLabelText('Run')).not.toBeInTheDocument());
     });
@@ -699,7 +797,7 @@ describe('StravaPlanner', () => {
         // The copied week is kept.
         press(weekCell('2026-11-30'), 'v');
         await waitFor(() => expect(puts()).toEqual([
-            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null }],
+            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -746,8 +844,8 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: WEEKS[0].days, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -764,8 +862,8 @@ describe('StravaPlanner', () => {
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(window.confirm).toHaveBeenCalledWith('Replace the plan of 11.23 with 11.16?');
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-23', { days: WEEKS[0].days, notes: null }],
-            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null }],
+            ['/api/strava/plans/2026-11-23', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-30', { days: WEEKS[0].days, notes: null, dayNotes: {} }],
         ]));
     });
 
@@ -812,8 +910,8 @@ describe('StravaPlanner', () => {
 
         await waitFor(() => expect(puts()).toHaveLength(2));
         expect(puts()).toEqual(expect.arrayContaining([
-            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 8 }, Sat: { Bike: 35 } }, notes: null }],
-            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 8 } }, notes: null }],
+            ['/api/strava/plans/2026-11-16', { days: { Mon: { Run: 8 }, Sat: { Bike: 35 } }, notes: null, dayNotes: {} }],
+            ['/api/strava/plans/2026-11-23', { days: { Wed: { Run: 4 }, Mon: { Run: 8 } }, notes: null, dayNotes: {} }],
         ]));
         await waitFor(() => expect(screen.queryByLabelText('Run')).not.toBeInTheDocument());
     });

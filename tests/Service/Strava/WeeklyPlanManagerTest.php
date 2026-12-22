@@ -7,6 +7,7 @@ namespace App\Tests\Service\Strava;
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
 use App\Repository\StravaWeeklyPlanRepository;
+use App\Service\Strava\WeeklyPlanCsv;
 use App\Service\Strava\WeeklyPlanManager;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -14,6 +15,7 @@ use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 use function array_column;
+use function str_replace;
 
 /** Integration tests against a real database (Postgres in CI, see .github/workflows/ci.yml). */
 #[Group('database')]
@@ -63,7 +65,7 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->entityManager->clear();
 
         self::assertSame(
-            [['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 9.0]], 'notes' => null, 'actual' => null]],
+            [['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 9.0]], 'notes' => null, 'dayNotes' => [], 'actual' => null]],
             $this->manager->getWeeks(self::OTHER_ATHLETE_ID, $week, 1),
         );
         self::assertSame(['Mon' => ['Run' => 5.0]], $this->manager->getWeeks(self::ATHLETE_ID, $week, 1)[0]['days']);
@@ -73,14 +75,16 @@ final class WeeklyPlanManagerTest extends KernelTestCase
     {
         $week = new DateTimeImmutable('2026-11-23');
 
-        $this->manager->save(self::ATHLETE_ID, $week, ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week');
-        $view = $this->manager->save(self::ATHLETE_ID, $week, ['Tue' => ['Swim' => 1]], null);
+        $this->manager->save(self::ATHLETE_ID, $week, ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week', ['Mon' => 'Easy']);
+        $view = $this->manager->save(self::ATHLETE_ID, $week, ['Tue' => ['Swim' => 1]], null, ['Tue' => 'Drills']);
         $this->entityManager->clear();
 
         $plan = $this->repository->findOneByAthleteAndWeek(self::ATHLETE_ID, $week);
         self::assertNotNull($plan);
         self::assertSame(['Tue' => ['Swim' => 1.0]], $plan->getDays());
         self::assertNull($plan->getNotes());
+        self::assertSame(['Tue' => 'Drills'], $plan->getDayNotes());
+        self::assertSame(['Tue' => 'Drills'], $view['dayNotes']);
         self::assertSame('2026-11-23', $view['weekStart']);
         self::assertSame(['Tue' => ['Swim' => 1.0]], $view['days']);
         self::assertCount(1, $this->repository->findAll());
@@ -141,8 +145,8 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-30'), ['Mon' => ['Run' => 5]], null);
 
         $saved = $this->manager->saveMany(self::ATHLETE_ID, [
-            '2026-11-30' => ['days' => [], 'notes' => null],
-            '2026-11-23' => ['days' => ['Sat' => ['Run' => 10.0]], 'notes' => 'Long run'],
+            '2026-11-30' => ['days' => [], 'notes' => null, 'dayNotes' => []],
+            '2026-11-23' => ['days' => ['Sat' => ['Run' => 10.0]], 'notes' => 'Long run', 'dayNotes' => ['Sat' => 'Easy pace']],
         ]);
         $this->entityManager->clear();
 
@@ -151,6 +155,36 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         self::assertCount(1, $plans); // 11.30 was cleared.
         self::assertSame('2026-11-23', $plans[0]->getWeekStart()->format('Y-m-d'));
         self::assertSame('Long run', $plans[0]->getNotes());
+        self::assertSame(['Sat' => 'Easy pace'], $plans[0]->getDayNotes());
+    }
+
+    public function testImportedCsvExportsTheSame(): void
+    {
+        $csv      = new WeeklyPlanCsv();
+        $from     = new DateTimeImmutable('2026-11-30');
+        $imported = $csv->example($from);
+
+        $this->manager->saveMany(self::ATHLETE_ID, $csv->parse($imported));
+        $this->entityManager->clear();
+
+        self::assertSame($imported, $csv->export($this->manager->getWeeks(self::ATHLETE_ID, $from, 2)));
+
+        // Re-importing an edited CSV updates and removes days, activities and notes.
+        $edited = str_replace(
+            ['2026-11-30,,,,,5,', ',,6,,1,', 'FTP ride: 6-8 x 5 min', '2026-12-07,,,1.5,'],
+            ['2026-11-30,,,,,7,', ',,6,,,', 'Easy spin', '2026-12-07,,,,'],
+            $imported,
+        );
+        self::assertNotSame($imported, $edited);
+        $this->manager->saveMany(self::ATHLETE_ID, $csv->parse($edited));
+        $this->entityManager->clear();
+
+        $weeks = $this->manager->getWeeks(self::ATHLETE_ID, $from, 2);
+        self::assertSame($edited, $csv->export($weeks));
+        self::assertSame(['Run' => 7.0], $weeks[0]['days']['Tue']);
+        self::assertSame(['Run' => 6.0], $weeks[0]['days']['Thu']);
+        self::assertStringStartsWith('Easy spin', $weeks[0]['dayNotes']['Wed']);
+        self::assertArrayNotHasKey('Mon', $weeks[1]['days']);
     }
 
     public function testParseWeekStart(): void

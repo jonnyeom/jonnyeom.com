@@ -14,6 +14,10 @@ export const SPORTS = [
 
 export const MAX_MILES = 300;
 
+// As App\Entity\StravaWeeklyPlan::MAX_NOTES_LENGTH and App\Entity\StravaDayPlan::MAX_NOTES_LENGTH.
+export const MAX_WEEK_NOTES_LENGTH = 2000;
+export const MAX_DAY_NOTES_LENGTH = 500;
+
 export const round1 = (value) => Math.round(value * 10) / 10;
 
 export const addWeeks = (weekStart, weeks) => {
@@ -81,7 +85,9 @@ export const relativeMiles = (sports) =>
 
 export const weekTotal = (days) => DAYS.reduce((total, day) => total + relativeMiles(days?.[day]), 0);
 
-export const hasPlan = (week) => DAYS.some((day) => relativeMiles(week.days?.[day]) > 0);
+// Planned miles or day notes.
+export const hasPlan = (week) => DAYS.some((day) => relativeMiles(week.days?.[day]) > 0)
+    || Object.keys(week.dayNotes ?? {}).length > 0;
 
 // Whether two days plan the same miles (the order of the sports doesn't matter).
 export const sameSports = (a, b) => SPORTS.every(({ type }) => (Number(a?.[type]) || 0) === (Number(b?.[type]) || 0));
@@ -109,8 +115,16 @@ export const cellsBetween = (rows, from, to) => {
 
 export const cellLabel = ({ weekStart, day }) => `${day} ${weekLabel(weekStart)}`;
 
-// The API returns [] for a week without plan; the grid always works with an object.
-export const normalizeWeek = (week) => ({ ...week, days: Array.isArray(week.days) ? {} : { ...week.days } });
+/** The week's day notes with one day's replaced; an empty note is removed. */
+export const withDayNote = (dayNotes, day, note) => {
+    const { [day]: _replaced, ...others } = dayNotes;
+    return note?.trim() ? { ...others, [day]: note } : others;
+};
+
+// The API returns [] for a week without plan (or day notes); the grid always works with objects.
+const asObject = (value) => (Array.isArray(value) || !value ? {} : { ...value });
+
+export const normalizeWeek = (week) => ({ ...week, days: asObject(week.days), dayNotes: asObject(week.dayNotes) });
 
 // Inputs of at least 16px, so phones don't zoom in when one is focused.
 export const inputSize = (compact) => (compact ? '' : ' is-small');

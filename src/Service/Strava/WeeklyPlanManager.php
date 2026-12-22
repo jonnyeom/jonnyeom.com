@@ -28,6 +28,7 @@ use function sprintf;
  *     weekStart: string,
  *     days: array<string, array<string, float>>,
  *     notes: string|null,
+ *     dayNotes: array<string, string>,
  *     actual: array{totalMiles: float, fiveWeekAverage: float}|null,
  * }
  */
@@ -107,14 +108,15 @@ class WeeklyPlanManager
      * Creates or replaces the plan of a week. Saving an empty plan (no miles, no notes) removes it.
      *
      * @param array<mixed> $days
+     * @param array<mixed> $dayNotes
      *
      * @return WeekPlanView
      *
      * @throws InvalidPlan
      */
-    public function save(int $athleteId, DateTimeImmutable $weekStart, array $days, string|null $notes): array
+    public function save(int $athleteId, DateTimeImmutable $weekStart, array $days, string|null $notes, array $dayNotes = []): array
     {
-        $this->apply($athleteId, $weekStart, $days, $notes);
+        $this->apply($athleteId, $weekStart, $days, $notes, $dayNotes);
         $this->entityManager->flush();
 
         return $this->getWeeks($athleteId, $weekStart, 1)[0];
@@ -124,7 +126,7 @@ class WeeklyPlanManager
      * Creates or replaces the plans of several weeks (CSV import, already validated). The single
      * flush writes all of them in one transaction.
      *
-     * @param array<string, array{days: array<mixed>, notes: string|null}> $plans keyed by week start (Y-m-d)
+     * @param array<string, array{days: array<mixed>, notes: string|null, dayNotes: array<mixed>}> $plans keyed by week start (Y-m-d)
      *
      * @return int the number of weeks saved
      *
@@ -133,7 +135,7 @@ class WeeklyPlanManager
     public function saveMany(int $athleteId, array $plans): int
     {
         foreach ($plans as $weekStart => $plan) {
-            $this->apply($athleteId, new DateTimeImmutable((string) $weekStart), $plan['days'], $plan['notes']);
+            $this->apply($athleteId, new DateTimeImmutable((string) $weekStart), $plan['days'], $plan['notes'], $plan['dayNotes']);
         }
 
         $this->entityManager->flush();
@@ -145,16 +147,17 @@ class WeeklyPlanManager
      * Creates, updates or removes (when empty) the week's plan, without flushing.
      *
      * @param array<mixed> $days
+     * @param array<mixed> $dayNotes
      *
      * @throws InvalidPlan
      */
-    private function apply(int $athleteId, DateTimeImmutable $weekStart, array $days, string|null $notes): void
+    private function apply(int $athleteId, DateTimeImmutable $weekStart, array $days, string|null $notes, array $dayNotes): void
     {
         $plan = $this->planRepository->findOneByAthleteAndWeek($athleteId, $weekStart);
 
         if (! $plan instanceof StravaWeeklyPlan) {
             $plan = new StravaWeeklyPlan($athleteId, $weekStart);
-            $plan->update($days, $notes);
+            $plan->update($days, $notes, $dayNotes);
             if (! $plan->isEmpty()) {
                 $this->entityManager->persist($plan);
             }
@@ -162,7 +165,7 @@ class WeeklyPlanManager
             return;
         }
 
-        $plan->update($days, $notes);
+        $plan->update($days, $notes, $dayNotes);
         if (! $plan->isEmpty()) {
             return;
         }
@@ -177,6 +180,7 @@ class WeeklyPlanManager
             'weekStart' => $weekStart->format('Y-m-d'),
             'days' => $plan?->getDays() ?? [],
             'notes' => $plan?->getNotes(),
+            'dayNotes' => $plan?->getDayNotes() ?? [],
             'actual' => $stat === null ? null : [
                 'totalMiles' => $stat->getTotalMiles(),
                 'fiveWeekAverage' => round($stat->getFiveWeekAverage() / WeeklyStat::METERS_PER_MILE, 1),
