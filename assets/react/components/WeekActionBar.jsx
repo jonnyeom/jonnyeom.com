@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { hasPlan, inputSize, weekLabel } from '../plan.js';
+import { hasPlan, inputSize, MAX_WEEK_NOTES_LENGTH, weekLabel } from '../plan.js';
 
 const BarButton = ({ label, icon, iconOnly = false, onClick, disabled = false, active = false }) => (
     <button
@@ -62,7 +62,7 @@ export default function WeekActionBar({ selection, copied, compact, onCopy, onPa
                     <textarea
                         className={`textarea${inputSize(compact)} mb-2`}
                         rows={3}
-                        maxLength={2000}
+                        maxLength={MAX_WEEK_NOTES_LENGTH}
                         placeholder="Notes (e.g. long run Saturday, recovery week)"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}

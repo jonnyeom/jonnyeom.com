@@ -111,7 +111,8 @@ class StravaPlanApiController extends AbstractController
     /**
      * PUT /api/strava/plans/{weekStart}: creates or replaces the plan of the week.
      *
-     * Body: {"days": {"Mon": {"Run": 5, "Bike": 20}, "Wed": {"Swim": 1}}, "notes": "Easy week"}
+     * Body: {"days": {"Mon": {"Run": 5, "Bike": 20}, "Wed": {"Swim": 1}}, "notes": "Easy week",
+     * "dayNotes": {"Wed": "Easy pace"}}
      * Distances are miles of the sport itself; omitted days and sports are 0. An empty plan
      * removes the week's plan.
      */
@@ -127,15 +128,16 @@ class StravaPlanApiController extends AbstractController
             return $this->error('Send the plan as application/json.', Response::HTTP_UNSUPPORTED_MEDIA_TYPE);
         }
 
-        $payload = $request->toArray(); // Invalid JSON is a 400.
-        $days    = $payload['days'] ?? [];
-        $notes   = $payload['notes'] ?? null;
-        if (! is_array($days) || ($notes !== null && ! is_string($notes))) {
-            return $this->error('"days" must be an object and "notes" a string.', Response::HTTP_UNPROCESSABLE_ENTITY);
+        $payload  = $request->toArray(); // Invalid JSON is a 400.
+        $days     = $payload['days'] ?? [];
+        $notes    = $payload['notes'] ?? null;
+        $dayNotes = $payload['dayNotes'] ?? [];
+        if (! is_array($days) || ($notes !== null && ! is_string($notes)) || ! is_array($dayNotes)) {
+            return $this->error('"days" and "dayNotes" must be objects and "notes" a string.', Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         try {
-            return $this->json($this->planManager->save($athleteId, WeeklyPlanManager::parseWeekStart($weekStart), $days, $notes));
+            return $this->json($this->planManager->save($athleteId, WeeklyPlanManager::parseWeekStart($weekStart), $days, $notes, $dayNotes));
         } catch (InvalidPlan $e) {
             return $this->error($e->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
         }

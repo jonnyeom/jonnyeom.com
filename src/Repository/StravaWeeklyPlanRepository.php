@@ -9,6 +9,8 @@ use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
+use function assert;
+
 /** @extends ServiceEntityRepository<StravaWeeklyPlan> */
 class StravaWeeklyPlanRepository extends ServiceEntityRepository
 {
@@ -17,13 +19,26 @@ class StravaWeeklyPlanRepository extends ServiceEntityRepository
         parent::__construct($registry, StravaWeeklyPlan::class);
     }
 
+    /** The plan of the week, with its days. */
     public function findOneByAthleteAndWeek(int $athleteId, DateTimeImmutable $weekStart): StravaWeeklyPlan|null
     {
-        return $this->findOneBy(['athleteId' => $athleteId, 'weekStart' => $weekStart]);
+        $plan = $this->createQueryBuilder('p')
+            ->addSelect('d', 'a')
+            ->leftJoin('p.dayPlans', 'd')
+            ->leftJoin('d.activities', 'a')
+            ->andWhere('p.athleteId = :athleteId')
+            ->andWhere('p.weekStart = :weekStart')
+            ->setParameter('athleteId', $athleteId)
+            ->setParameter('weekStart', $weekStart->format('Y-m-d'))
+            ->getQuery()
+            ->getOneOrNullResult();
+        assert($plan instanceof StravaWeeklyPlan || $plan === null);
+
+        return $plan;
     }
 
     /**
-     * Plans of the weeks starting in [$from, $to].
+     * Plans of the weeks starting in [$from, $to], with their days.
      *
      * @return array<string, StravaWeeklyPlan> keyed by week start (Y-m-d), oldest first
      */
@@ -31,6 +46,9 @@ class StravaWeeklyPlanRepository extends ServiceEntityRepository
     {
         /** @var StravaWeeklyPlan[] $results */
         $results = $this->createQueryBuilder('p')
+            ->addSelect('d', 'a')
+            ->leftJoin('p.dayPlans', 'd')
+            ->leftJoin('d.activities', 'a')
             ->andWhere('p.athleteId = :athleteId')
             ->andWhere('p.weekStart >= :from')
             ->andWhere('p.weekStart <= :to')

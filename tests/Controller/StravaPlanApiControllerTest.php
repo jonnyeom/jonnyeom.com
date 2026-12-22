@@ -105,16 +105,18 @@ final class StravaPlanApiControllerTest extends WebTestCase
         $this->planManager
             ->expects($this->once())
             ->method('save')
-            ->with(12345, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week')
-            ->willReturn(['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Build week', 'actual' => null]);
+            ->with(12345, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week', ['Sat' => 'Long ride'])
+            ->willReturn(['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Build week', 'dayNotes' => ['Sat' => 'Long ride'], 'actual' => null]);
 
         $this->putJson('/api/strava/plans/2026-11-23', [
             'days' => ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]],
             'notes' => 'Build week',
+            'dayNotes' => ['Sat' => 'Long ride'],
         ]);
 
         self::assertResponseIsSuccessful();
         self::assertSame('Build week', $this->responseJson()['notes']);
+        self::assertSame(['Sat' => 'Long ride'], $this->responseJson()['dayNotes']);
     }
 
     public function testUpdateOnlyAcceptsJson(): void
@@ -185,6 +187,7 @@ final class StravaPlanApiControllerTest extends WebTestCase
                     'weekStart' => '2026-11-23',
                     'days' => ['Mon' => ['Run' => 5.0]],
                     'notes' => 'Easy',
+                    'dayNotes' => ['Sun' => 'Long ride'],
                     'actual' => null,
                 ],
             ]);
@@ -197,7 +200,7 @@ final class StravaPlanApiControllerTest extends WebTestCase
         $lines = explode("\n", (string) $this->client->getResponse()->getContent());
         self::assertStringStartsWith('Week,"Mon Run"', $lines[0]);
         self::assertStringStartsWith('2026-11-23,5,', $lines[1]);
-        self::assertStringEndsWith(',,Easy', $lines[1]);
+        self::assertStringEndsWith(',,Easy,,,,,,,"Long ride"', $lines[1]);
     }
 
     public function testImportNeedsAStravaConnection(): void
@@ -226,12 +229,12 @@ final class StravaPlanApiControllerTest extends WebTestCase
             ->expects($this->once())
             ->method('saveMany')
             ->with(12345, [
-                '2026-11-23' => ['days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Easy'],
-                '2026-11-30' => ['days' => [], 'notes' => null],
+                '2026-11-23' => ['days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Easy', 'dayNotes' => ['Tue' => 'FTP ride']],
+                '2026-11-30' => ['days' => [], 'notes' => null, 'dayNotes' => []],
             ])
             ->willReturn(2);
 
-        $this->postCsv('2026-11-23,5' . str_repeat(',', 28) . "Easy\n2026-11-30\n");
+        $this->postCsv('2026-11-23,5' . str_repeat(',', 28) . "Easy,,FTP ride\n2026-11-30\n");
 
         self::assertResponseIsSuccessful();
         self::assertSame(['imported' => 2], $this->responseJson());
