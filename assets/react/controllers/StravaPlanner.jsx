@@ -26,12 +26,12 @@ import {
     isSameCell,
     MAX_DAY_NOTES_LENGTH,
     MAX_MILES,
+    MAX_NAME_LENGTH,
     normalizeWeek,
     relativeMiles,
     round1,
     sameSports,
     SPORTS,
-    weekAverages,
     weekLabel,
     weekTotal,
     withDay,
@@ -83,16 +83,28 @@ const useLatestState = (initial) => {
 };
 
 // A day cell's value: its sports (miles by sport type) and its note.
-const dayValue = (data, day) => ({ sports: data.days[day] ?? {}, note: data.dayNotes?.[day] ?? '' });
+const dayValue = (data, day) => ({
+    sports: data.days[day] ?? {},
+    note: data.dayNotes?.[day] ?? '',
+    name: data.dayNames?.[day] ?? '',
+});
 
-const hasValue = ({ sports, note }) => relativeMiles(sports) > 0 || Boolean(note);
+const hasValue = ({ sports, note, name }) => relativeMiles(sports) > 0 || Boolean(note) || Boolean(name);
+
+// The week with a day's value ({ sports, note, name }).
+const withDayValue = (week, day, { sports, note, name }) => ({
+    days: withDay(week.days, day, sports),
+    dayNotes: withDayNote(week.dayNotes, day, note),
+    dayNames: withDayNote(week.dayNames, day, name),
+});
 
 /**
  * Day cell: relative miles and the icons of the planned sports (on phones: "*" for several sports), and a
- * note icon for a day with notes (on phones: a dot).
+ * note icon for a day with notes or a name (on phones: a dot); its tooltip has them.
  */
 const DayCellRenderer = ({ value, compact }) => {
-    const { sports, note } = value;
+    const { sports, name } = value;
+    const note = value.note || name;
     const miles = relativeMiles(sports);
     if (miles <= 0 && !note) {
         return null;
@@ -133,17 +145,26 @@ const weekAt = ({ clientX, clientY }) =>
 
 const cellSelector = ({ weekStart, day }) => `.strava-plan-grid .ag-row[row-id="${weekStart}"] [col-id="${day}"]`;
 
-const dayTooltip = ({ value: { sports, note } }) => {
+const dayTooltip = ({ value: { sports, note, name } }) => {
     const lines = SPORTS.filter((sport) => sports[sport.type] > 0).map((sport) => `${sport.type}: ${sports[sport.type]} mi`);
-    return [...lines, ...(note ? [note] : [])].join('\n') || undefined;
+    return [...(name ? [name] : []), ...lines, ...(note ? [note] : [])].join('\n') || undefined;
 };
 
 /**
- * Week cell: the week; on phones a dot for its notes (their column is hidden; without editing, tapping the
- * week shows them).
+ * Week cell: the week; on phones a dot for its name or notes (their column is hidden; without editing,
+ * tapping the week shows them). Its tooltip has the name.
  */
 const WeekCellRenderer = ({ data, compact }) => (
-    <span>{weekLabel(data.weekStart)}{compact && data.notes && <span className="has-text-grey"> •</span>}</span>
+    <span>{weekLabel(data.weekStart)}{compact && (data.notes || data.name) && <span className="has-text-grey"> •</span>}</span>
+);
+
+/** Notes cell: the week's name (bold), then its notes. */
+const NotesCellRenderer = ({ data }) => (
+    <span>
+        {data.name && <span className="has-text-weight-semibold">{data.name}</span>}
+        {data.name && data.notes && ' · '}
+        {data.notes}
+    </span>
 );
 
 // The sports with miles of the popup's inputs.
@@ -151,11 +172,15 @@ const draftSports = (draft) => Object.fromEntries(SPORTS
     .map((sport) => [sport.type, Number(draft[sport.type]) || 0])
     .filter(([, miles]) => miles > 0));
 
-/** Popup editor of one day: miles per sport and notes. Enter saves (but adds a line in the notes), Escape cancels. */
+/**
+ * Popup editor of one day: its name, miles per sport and notes. Enter saves (but adds a line in the notes),
+ * Escape cancels.
+ */
 const DayEditor = ({ value, onValueChange, stopEditing, colDef, data, compact }) => {
     const [draft, setDraft] = useState(() =>
         Object.fromEntries(SPORTS.map((sport) => [sport.type, value.sports[sport.type]?.toString() ?? ''])));
     const [note, setNote] = useState(value.note);
+    const [name, setName] = useState(value.name);
     const firstInput = useRef(null);
 
     useGridCellEditor({ isPopup: () => true });
@@ -168,18 +193,24 @@ const DayEditor = ({ value, onValueChange, stopEditing, colDef, data, compact })
     const update = (type, input) => {
         const next = { ...draft, [type]: input };
         setDraft(next);
-        onValueChange({ sports: draftSports(next), note });
+        onValueChange({ sports: draftSports(next), note, name });
     };
 
     const updateNote = (input) => {
         setNote(input);
-        onValueChange({ sports: draftSports(draft), note: input });
+        onValueChange({ sports: draftSports(draft), note: input, name });
+    };
+
+    const updateName = (input) => {
+        setName(input);
+        onValueChange({ sports: draftSports(draft), note, name: input });
     };
 
     const clear = () => {
         setDraft(Object.fromEntries(SPORTS.map((sport) => [sport.type, ''])));
         setNote('');
-        onValueChange({ sports: {}, note: '' });
+        setName('');
+        onValueChange({ sports: {}, note: '', name: '' });
     };
 
     return (
@@ -187,6 +218,16 @@ const DayEditor = ({ value, onValueChange, stopEditing, colDef, data, compact })
             <p className="has-text-weight-semibold mb-2">
                 {colDef.headerName} {weekLabel(data.weekStart)}
             </p>
+            <label className="is-sr-only" htmlFor="plan-day-name">Day name</label>
+            <input
+                id="plan-day-name"
+                className={`input${inputSize(compact)} mb-2`}
+                type="text"
+                maxLength={MAX_NAME_LENGTH}
+                placeholder="Name, e.g. FTP Ride 1hr & Legs"
+                value={name}
+                onChange={(e) => updateName(e.target.value)}
+            />
             {SPORTS.map((sport, index) => (
                 <div key={sport.type} className="is-flex is-align-items-center mb-2">
                     <label className="is-flex is-align-items-center is-flex-shrink-0" style={{ width: '6rem' }} htmlFor={`plan-${sport.type}`}>
@@ -229,9 +270,9 @@ const DayEditor = ({ value, onValueChange, stopEditing, colDef, data, compact })
     );
 };
 
-// Tapping the notes (or Enter on them) shows them in full. On phones (no Notes column) tapping the week
-// selects it, and its bar shows the notes.
-const opensNotes = (colDef, data) => Boolean(data.notes) && colDef.field === 'notes';
+// Tapping the notes (or Enter on them) shows them in full, with the week's name. On phones (no Notes column)
+// tapping the week selects it, and its bar shows the notes.
+const opensNotes = (colDef, data) => Boolean(data.notes || data.name) && colDef.field === 'notes';
 
 export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek = null }) {
     const importInput = useRef(null);
@@ -284,16 +325,39 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
     // the chart opens at the current week with all its weeks.
     const {
         weeks: loadedChartWeeks,
-        shownFrom: chartShownFrom,
         loadEarlier: loadEarlierChartWeeks,
         loadLater: loadLaterChartWeeks,
     } = useChartWeeks(apiUrl, currentWeek, chartVersion);
+    // The planned 5-week averages reloaded after a save changed them (of the week saved and the 4 after it),
+    // by weekStart: { value, request }. Over those of the weeks loaded before.
+    const [savedAverages, setSavedAverages] = useState(() => new Map());
+    const averageRequests = useRef(0);
+    const withSavedAverage = useCallback((week) => (savedAverages.has(week.weekStart)
+        ? { ...week, plannedAverage: savedAverages.get(week.weekStart).value }
+        : week), [savedAverages]);
     const shownChartWeeks = useMemo(
-        () => (loadedChartWeeks === null ? [] : chartWeeks(loadedChartWeeks, weeks, currentWeek, chartShownFrom)),
-        [loadedChartWeeks, weeks, currentWeek, chartShownFrom],
+        () => (loadedChartWeeks === null ? [] : chartWeeks(loadedChartWeeks, weeks).map(withSavedAverage)),
+        [loadedChartWeeks, weeks, withSavedAverage],
     );
 
     const replaceWeek = (to) => setWeeks((current) => current.map((week) => (week.weekStart === to.weekStart ? to : week)));
+
+    // A week's plan counts in the 5-week averages of the week and the 4 after it (WeeklyPlanManager::getWeeks()).
+    // Saves of several weeks (paste, fill) reload them at once: a week takes the average of the request started
+    // last, which saw the most saves, whatever order they are answered in.
+    const reloadAverages = (weekStart) => {
+        const request = ++averageRequests.current;
+        api(`${apiUrl}?from=${weekStart}&weeks=5`)
+            .then((body) => setSavedAverages((current) => {
+                const next = new Map(current);
+                body.weeks
+                    .filter((week) => (current.get(week.weekStart)?.request ?? 0) < request)
+                    .forEach((week) => next.set(week.weekStart, { value: week.plannedAverage ?? null, request }));
+                return next;
+            }))
+            // The averages loaded before stay.
+            .catch(() => {});
+    };
 
     // Shows the change at once, then saves the week; resolves to whether that worked. Saves of the same
     // week are queued, so they reach the server in order. After the last one, the week is shown as the
@@ -308,7 +372,13 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
         const save = confirmed.then(() => api(`${apiUrl}/${weekStart}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ days: next.days, notes: next.notes ?? null, dayNotes: next.dayNotes ?? {} }),
+            body: JSON.stringify({
+                days: next.days,
+                notes: next.notes ?? null,
+                dayNotes: next.dayNotes ?? {},
+                name: next.name ?? null,
+                dayNames: next.dayNames ?? {},
+            }),
         })).then(normalizeWeek);
         const settled = save.catch(() => confirmed);
         saveQueue.current[weekStart] = settled;
@@ -316,6 +386,8 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
         const failure = await save.then(() => null, (e) => e);
         if (failure) {
             setError(failure.message);
+        } else {
+            reloadAverages(weekStart);
         }
         if (saveQueue.current[weekStart] === settled) {
             replaceWeek(await settled);
@@ -345,13 +417,18 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
         setNotice(`Copied ${cellLabel(cell)}. Ctrl/⌘/Shift+click the days to paste it into.`);
     };
 
-    // Pastes the days (activities and day notes) of a copied week into each target week (keeping its week notes).
+    // Pastes the days (activities, day notes and names) of a copied week into each target week (keeping its
+    // week name and notes).
     const pasteWeeks = async (source, targets) => {
         const planned = targets.filter(hasPlan).map((week) => weekLabel(week.weekStart));
         if (planned.length > 0 && !window.confirm(`Replace the plan of ${planned.join(', ')} with ${weekLabel(source.weekStart)}?`)) {
             return;
         }
-        const saved = await Promise.all(targets.map((week) => updateWeek(week.weekStart, () => ({ days: source.days, dayNotes: source.dayNotes }))));
+        const saved = await Promise.all(targets.map((week) => updateWeek(week.weekStart, () => ({
+            days: source.days,
+            dayNotes: source.dayNotes,
+            dayNames: source.dayNames,
+        }))));
         const pasted = targets.filter((week, index) => saved[index]).map((week) => weekLabel(week.weekStart));
         if (pasted.length > 0) {
             setNotice(`Pasted ${weekLabel(source.weekStart)} into ${pasted.join(', ')}.`);
@@ -363,14 +440,16 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
     // The day value ({ sports, note }) of a cell ({ weekStart, day }).
     const valueOf = ({ weekStart, day }) => {
         const week = weeksRef.current.find((other) => other.weekStart === weekStart);
-        return week ? dayValue(week, day) : { sports: {}, note: '' };
+        return week ? dayValue(week, day) : { sports: {}, note: '', name: '' };
     };
 
-    // Copies the activities and notes of a day into each cell ({ weekStart, day }); saves every changed week once.
-    const fillCells = async (source, { sports, note }, cells) => {
+    // Copies the activities, notes and name of a day into each cell ({ weekStart, day }); saves every changed
+    // week once.
+    const fillCells = async (source, value, cells) => {
         const changed = cells.filter((cell) => {
-            const value = valueOf(cell);
-            return isShown(cell) && (!sameSports(value.sports, sports) || value.note !== note);
+            const current = valueOf(cell);
+            return isShown(cell)
+                && (!sameSports(current.sports, value.sports) || current.note !== value.note || current.name !== value.name);
         });
         if (changed.length === 0) {
             return;
@@ -382,10 +461,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
         const weekStarts = [...new Set(changed.map((cell) => cell.weekStart))];
         const saved = await Promise.all(weekStarts.map((weekStart) => updateWeek(weekStart, (week) => {
             const days = changed.filter((cell) => cell.weekStart === weekStart).map((cell) => cell.day);
-            return {
-                days: days.reduce((all, day) => withDay(all, day, sports), week.days),
-                dayNotes: days.reduce((all, day) => withDayNote(all, day, note), week.dayNotes),
-            };
+            return days.reduce((all, day) => ({ ...all, ...withDayValue(all, day, value) }), week);
         })));
         const filled = changed.filter((cell) => saved[weekStarts.indexOf(cell.weekStart)]).map(cellLabel);
         if (filled.length > 0) {
@@ -395,7 +471,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
 
     const clearWeeks = (targets) => {
         if (window.confirm(`Clear the plan of ${targets.map((week) => weekLabel(week.weekStart)).join(', ')}?`)) {
-            targets.forEach((week) => updateWeek(week.weekStart, () => ({ days: {}, dayNotes: {} })));
+            targets.forEach((week) => updateWeek(week.weekStart, () => ({ days: {}, dayNotes: {}, dayNames: {} })));
         }
     };
 
@@ -423,6 +499,8 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
             const shown = weeksRef.current;
             const body = await api(`${apiUrl}?from=${shown[0].weekStart}&weeks=${shown.length}`);
             setWeeks(() => body.weeks.map(normalizeWeek));
+            // The reloaded weeks have them, and the chart reloads.
+            setSavedAverages(new Map());
             setNotice(`Imported ${imported} week${imported === 1 ? '' : 's'}.`);
             // They may have been imported too.
             setChartVersion((version) => version + 1);
@@ -460,6 +538,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
             headerClass: compact ? 'px-1' : undefined,
             cellRenderer: WeekCellRenderer,
             cellRendererParams: { compact },
+            tooltipValueGetter: ({ data }) => data.name || undefined,
         },
         ...DAYS.map((day) => ({
             headerName: day,
@@ -533,8 +612,9 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
             field: 'notes',
             minWidth: 100,
             flex: 2,
-            tooltipField: 'notes',
-            cellClassRules: { 'is-clickable': ({ value }) => Boolean(value) },
+            cellRenderer: NotesCellRenderer,
+            tooltipValueGetter: ({ data }) => [data.name, data.notes].filter(Boolean).join('\n') || undefined,
+            cellClassRules: { 'is-clickable': ({ data }) => Boolean(data.notes || data.name) },
         }]),
     ], [compact, touch]);
 
@@ -542,17 +622,15 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
 
     // The grid doesn't change its row data (readOnlyEdit): an edited day becomes a new week object.
     const onCellEditRequest = ({ data, colDef, newValue }) => {
-        updateWeek(data.weekStart, (week) => ({
-            days: withDay(week.days, colDef.colId, newValue.sports),
-            dayNotes: withDayNote(week.dayNotes, colDef.colId, newValue.note),
-        }));
+        updateWeek(data.weekStart, (week) => withDayValue(week, colDef.colId, newValue));
     };
 
-    // The 5-week averages, also of the weeks of the chart: the table's first weeks need the ones before.
-    const averages = useMemo(() => {
-        const byStart = new Map([...(loadedChartWeeks ?? []), ...weeks].map((week) => [week.weekStart, week]));
-        return weekAverages([...byStart.values()], currentWeek);
-    }, [loadedChartWeeks, weeks, currentWeek]);
+    // The 5-week averages, also of the weeks of the chart: the change of the table's first week needs the
+    // week before. The planned ones come from the plan API, the actual ones from the stats.
+    const averages = useMemo(() => new Map(chartWeeks(loadedChartWeeks ?? [], weeks).map(withSavedAverage).map((week) => [
+        week.weekStart,
+        { plannedAverage: week.plannedAverage ?? null, actualAverage: week.actual?.fiveWeekAverage ?? null },
+    ])), [loadedChartWeeks, weeks, withSavedAverage]);
 
     // Newest first, like the stats table. Each week with its 5-week average and its change from the week
     // before: the actual average of the weeks done, the planned one from the current week (in progress)
@@ -822,7 +900,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
                             onCopy={copyWeek}
                             onPaste={(targets) => pasteWeeks(copied.week, targets)}
                             onClear={clearWeeks}
-                            onSaveNotes={(week, notes) => updateWeek(week.weekStart, () => ({ notes }))}
+                            onSaveNotes={(week, notes, name) => updateWeek(week.weekStart, () => ({ notes, name }))}
                             onClose={() => setSelectedWeeks([])}
                         />
                         {/* Highlights the selected rows without redrawing the grid (which would close an open editor). */}
@@ -918,6 +996,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
                                 </p>
                                 <button type="button" className="delete ml-3" aria-label="Close" onClick={() => notesDialog.current.close()} />
                             </div>
+                            {notesWeek.name && <p className="has-text-weight-semibold mb-1">{notesWeek.name}</p>}
                             <p className="mb-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{notesWeek.notes}</p>
                         </div>
                     </dialog>

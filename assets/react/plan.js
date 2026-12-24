@@ -17,6 +17,8 @@ export const MAX_MILES = 300;
 // As App\Entity\StravaWeeklyPlan::MAX_NOTES_LENGTH and App\Entity\StravaDayPlan::MAX_NOTES_LENGTH.
 export const MAX_WEEK_NOTES_LENGTH = 2000;
 export const MAX_DAY_NOTES_LENGTH = 500;
+// The names of a week and a day (StravaWeeklyPlan::MAX_NAME_LENGTH, StravaDayPlan::MAX_NAME_LENGTH).
+export const MAX_NAME_LENGTH = 100;
 
 export const round1 = (value) => Math.round(value * 10) / 10;
 
@@ -85,9 +87,10 @@ export const relativeMiles = (sports) =>
 
 export const weekTotal = (days) => DAYS.reduce((total, day) => total + relativeMiles(days?.[day]), 0);
 
-// Planned miles or day notes.
+// Planned miles, day notes or day names.
 export const hasPlan = (week) => DAYS.some((day) => relativeMiles(week.days?.[day]) > 0)
-    || Object.keys(week.dayNotes ?? {}).length > 0;
+    || Object.keys(week.dayNotes ?? {}).length > 0
+    || Object.keys(week.dayNames ?? {}).length > 0;
 
 // Whether two days plan the same miles (the order of the sports doesn't matter).
 export const sameSports = (a, b) => SPORTS.every(({ type }) => (Number(a?.[type]) || 0) === (Number(b?.[type]) || 0));
@@ -115,7 +118,7 @@ export const cellsBetween = (rows, from, to) => {
 
 export const cellLabel = ({ weekStart, day }) => `${day} ${weekLabel(weekStart)}`;
 
-/** The week's day notes with one day's replaced; an empty note is removed. */
+/** The week's day notes (or names) with one day's replaced; an empty one is removed. */
 export const withDayNote = (dayNotes, day, note) => {
     const { [day]: _replaced, ...others } = dayNotes;
     return note?.trim() ? { ...others, [day]: note } : others;
@@ -124,14 +127,19 @@ export const withDayNote = (dayNotes, day, note) => {
 // The API returns [] for a week without plan (or day notes); the grid always works with objects.
 const asObject = (value) => (Array.isArray(value) || !value ? {} : { ...value });
 
-export const normalizeWeek = (week) => ({ ...week, days: asObject(week.days), dayNotes: asObject(week.dayNotes) });
+export const normalizeWeek = (week) => ({
+    ...week,
+    days: asObject(week.days),
+    dayNotes: asObject(week.dayNotes),
+    dayNames: asObject(week.dayNames),
+});
 
 // Inputs of at least 16px, so phones don't zoom in when one is focused.
 export const inputSize = (compact) => (compact ? '' : ' is-small');
 
-// The chart (Plan and Progress pages) loads 10 weeks before the current one and 15 after it (30 with the 4
-// before them, for the averages), then more before or after whenever it is panned or zoomed to its first or
-// last weeks (useChartWeeks(), chartLoadSize()). It shows 25 of them (12 on phones) around the current week
+// The chart (Plan and Progress pages) loads 10 weeks before the current one and 15 after it, then more
+// before or after whenever it is panned or zoomed to its first or last weeks (useChartWeeks(),
+// chartLoadSize()). It shows 25 of them (12 on phones) around the current week
 // (see chartView()), until zoomed or panned.
 export const CHART_WEEKS_BEFORE = 10;
 export const CHART_WEEKS_AHEAD = 15;
@@ -142,44 +150,14 @@ export const CHART_VIEW_WEEKS_COMPACT = 12;
 /** The number of weeks from one Monday to another (negative when it is before). */
 export const weeksBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (7 * 86_400_000));
 
-// The 5-week averages: of the week and the 4 before it.
-export const AVERAGE_WEEKS = 5;
-
 /**
- * The 5-week averages of each week: `plannedAverage`, of the week's plan and the 4 weeks before it, which
- * count their actual miles once done (before the current week) and their plan otherwise; null for a week
- * without plan, or without all 5 weeks in `weeks`. `actualAverage`: the stats' (null without stats).
- *
- * Returns a Map by weekStart.
+ * The weeks of the chart, oldest first. `loaded` are the chart's weeks (useChartWeeks()); `latest` overrides
+ * them and adds to them (e.g. the weeks being edited). Their planned 5-week averages (`plannedAverage`) come
+ * from the plan API (WeeklyPlanManager::getWeeks()).
  */
-export const weekAverages = (weeks, currentWeek) => {
-    const byStart = new Map(weeks.map((week) => [week.weekStart, week]));
-    const miles = (week, planned) => (planned || week.weekStart >= currentWeek
-        ? weekTotal(week.days)
-        : week.actual?.totalMiles ?? 0);
-
-    return new Map(weeks.map((week) => {
-        const counted = Array.from({ length: AVERAGE_WEEKS }, (_, index) => byStart.get(addWeeks(week.weekStart, -index)));
-        const planned = weekTotal(week.days) <= 0 || counted.includes(undefined)
-            ? null
-            : round1(counted.reduce((sum, other, index) => sum + miles(other, index === 0), 0) / AVERAGE_WEEKS);
-        return [week.weekStart, { plannedAverage: planned, actualAverage: week.actual?.fiveWeekAverage ?? null }];
-    }));
-};
-
-/**
- * The weeks of the chart, oldest first, each with its planned 5-week average (`plannedAverage`, see
- * weekAverages()): from `shownFrom` (the weeks before it are only for the averages). `loaded` are the
- * chart's weeks (useChartWeeks()); `latest` overrides them and adds to them (e.g. the weeks being edited).
- */
-export const chartWeeks = (loaded, latest, currentWeek, shownFrom = null) => {
+export const chartWeeks = (loaded, latest) => {
     const byStart = new Map([...loaded, ...latest].map((week) => [week.weekStart, week]));
-    const all = [...byStart.values()].toSorted((a, b) => a.weekStart.localeCompare(b.weekStart));
-    const averages = weekAverages(all, currentWeek);
-
-    return all
-        .filter((week) => shownFrom === null || week.weekStart >= shownFrom)
-        .map((week) => ({ ...week, plannedAverage: averages.get(week.weekStart).plannedAverage }));
+    return [...byStart.values()].toSorted((a, b) => a.weekStart.localeCompare(b.weekStart));
 };
 
 /**

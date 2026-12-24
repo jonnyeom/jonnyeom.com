@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     addWeeks,
-    AVERAGE_WEEKS,
     CHART_WEEKS_AHEAD,
     CHART_WEEKS_BEFORE,
     chartLoadSize,
@@ -12,17 +11,13 @@ import {
 // The most weeks the plan API lists in one call (StravaPlanApiController::MAX_WEEKS).
 const MAX_WEEKS_PER_CALL = 156;
 
-// Only the weeks shown need their 5-week averages: the 4 weeks before them are loaded too, not shown.
-const HIDDEN_WEEKS = AVERAGE_WEEKS - 1;
-
 /**
  * Loads the weeks of the chart from the plan API: from 10 weeks before the current week to 15 after it,
  * then more on demand (loadEarlier(visible), loadLater(visible, until)), and again whenever `version` changes (the weeks loaded
  * so far).
  *
- * Returns { weeks, shownFrom, loadEarlier, loadLater }: `weeks` oldest first, null until they are loaded,
- * [] when they could not be (the chart then shows what else it has; a failed reload keeps the weeks loaded
- * before); `shownFrom`, the first week to show (the ones before it are only for the averages).
+ * Returns { weeks, loadEarlier, loadLater }: `weeks` oldest first, null until they are loaded, [] when they
+ * could not be (the chart then shows what else it has; a failed reload keeps the weeks loaded before).
  */
 export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
     const [loaded, setLoadedState] = useState(null);
@@ -66,17 +61,16 @@ export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
         reloading.current = true;
         // A reload: the weeks loaded so far.
         const before = loadedRef.current?.weeks.length ? loadedRef.current : null;
-        const shownFrom = before?.shownFrom ?? addWeeks(currentWeek, -CHART_WEEKS_BEFORE);
-        const from = before?.weeks[0].weekStart ?? addWeeks(shownFrom, -HIDDEN_WEEKS);
-        const count = before?.weeks.length ?? HIDDEN_WEEKS + CHART_WEEKS_BEFORE + 1 + CHART_WEEKS_AHEAD;
+        const from = before?.weeks[0].weekStart ?? addWeeks(currentWeek, -CHART_WEEKS_BEFORE);
+        const count = before?.weeks.length ?? CHART_WEEKS_BEFORE + 1 + CHART_WEEKS_AHEAD;
         get(from, count).then((weeks) => {
             if (started === generation.current) {
-                setLoaded({ weeks, shownFrom });
+                setLoaded({ weeks });
             }
         }, () => {
             // Keeps the weeks loaded before, if any.
             if (started === generation.current) {
-                setLoaded((current) => current ?? { weeks: [], shownFrom });
+                setLoaded((current) => current ?? { weeks: [] });
             }
         }).finally(() => {
             if (started === generation.current) {
@@ -99,16 +93,13 @@ export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
         const earlier = direction === 'earlier';
         const size = chartLoadSize(visible ?? 0);
         const last = current.weeks.at(-1).weekStart;
-        const shownFrom = addWeeks(current.shownFrom, -size);
         const request = earlier
-            ? get(addWeeks(shownFrom, -HIDDEN_WEEKS), size)
+            ? get(addWeeks(current.weeks[0].weekStart, -size), size)
             : get(addWeeks(last, 1), size + Math.max(0, until === null ? 0 : weeksBetween(last, until)));
         request
             .then((more) => {
                 if (started === generation.current) {
-                    setLoaded((latest) => (earlier
-                        ? { weeks: [...more, ...latest.weeks], shownFrom }
-                        : { weeks: [...latest.weeks, ...more], shownFrom: latest.shownFrom }));
+                    setLoaded((latest) => ({ weeks: earlier ? [...more, ...latest.weeks] : [...latest.weeks, ...more] }));
                 }
             }, () => {
                 // Tried again at the next pan or zoom to this edge.
@@ -123,5 +114,5 @@ export default function useChartWeeks(apiUrl, currentWeek, version = 0) {
     const loadEarlier = useCallback((visible) => load('earlier', visible), [load]);
     const loadLater = useCallback((visible, until = null) => load('later', visible, until), [load]);
 
-    return { weeks: loaded?.weeks ?? null, shownFrom: loaded?.shownFrom ?? null, loadEarlier, loadLater };
+    return { weeks: loaded?.weeks ?? null, loadEarlier, loadLater };
 }

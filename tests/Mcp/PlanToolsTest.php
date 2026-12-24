@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Tests\Mcp;
 
 use App\Entity\StravaWeeklyPlan;
+use App\Exception\Strava\InvalidPlan;
 use App\Repository\StravaWeeklyPlanRepository;
+use App\Service\Strava\WeeklyPlanManager;
 use DateTimeImmutable;
 use Jose\Component\KeyManagement\JWKFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -13,6 +15,9 @@ use PHPUnit\Framework\MockObject\MockObject;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
+use function array_filter;
+use function array_keys;
+use function array_values;
 use function json_decode;
 use function json_encode;
 use function str_starts_with;
@@ -26,6 +31,8 @@ final class PlanToolsTest extends WebTestCase
 
     private StravaWeeklyPlanRepository&MockObject $planRepository;
 
+    private WeeklyPlanManager&MockObject $planManager;
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -33,6 +40,8 @@ final class PlanToolsTest extends WebTestCase
 
         $this->planRepository = $this->createMock(StravaWeeklyPlanRepository::class);
         self::getContainer()->set(StravaWeeklyPlanRepository::class, $this->planRepository);
+        $this->planManager = $this->createMock(WeeklyPlanManager::class);
+        self::getContainer()->set(WeeklyPlanManager::class, $this->planManager);
     }
 
     public function testWithoutATokenTheClientIsToldWhereToGetOne(): void
@@ -54,7 +63,7 @@ final class PlanToolsTest extends WebTestCase
         $metadata = json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame('http://localhost/mcp', $metadata['resource']);
         self::assertSame([FakeAuthorizationServer::ISSUER], $metadata['authorization_servers']);
-        self::assertSame(['plan:read'], $metadata['scopes_supported']);
+        self::assertSame(['plan:read', 'plan:write'], $metadata['scopes_supported']);
     }
 
     /** @return iterable<string, array{string}> */
@@ -102,11 +111,21 @@ final class PlanToolsTest extends WebTestCase
         $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 52]);
 
         self::assertSame('2026-12-21', $week['weekStart']);
+        self::assertSame('FTP build phase 1 week 4', $week['name']);
         self::assertSame('Recovery week', $week['notes']);
         self::assertCount(7, $week['days']);
-        self::assertSame(['day' => 'Mon', 'date' => '2026-12-21', 'sports' => [], 'notes' => null], $week['days'][0]);
         self::assertSame(
-            ['day' => 'Tue', 'date' => '2026-12-22', 'sports' => ['Bike' => 20], 'notes' => 'FTP ride: 6-8 x 5 min'],
+            ['day' => 'Mon', 'date' => '2026-12-21', 'name' => null, 'sports' => [], 'notes' => null],
+            $week['days'][0],
+        );
+        self::assertSame(
+            [
+                'day' => 'Tue',
+                'date' => '2026-12-22',
+                'name' => 'FTP Ride 1hr & Legs',
+                'sports' => ['Bike' => 20],
+                'notes' => 'FTP ride: 6-8 x 5 min',
+            ],
             $week['days'][1],
         );
         self::assertSame(['Run' => 5], $week['days'][3]['sports']);
@@ -141,6 +160,7 @@ final class PlanToolsTest extends WebTestCase
             'week' => 52,
             'day' => 'Tue',
             'date' => '2026-12-22',
+            'name' => 'FTP Ride 1hr & Legs',
             'sports' => ['Bike' => 20],
             'notes' => 'FTP ride: 6-8 x 5 min',
         ], $day);
@@ -156,6 +176,255 @@ final class PlanToolsTest extends WebTestCase
         self::assertSame('2025 has no ISO week 53.', $result['content'][0]['text']);
     }
 
+    public function testGetProgressIsTheAthletesOwnFromTheCurrentWeek(): void
+    {
+        $progress = ['currentWeek' => '2026-12-21', 'done' => [], 'planned' => []];
+        $this->planManager
+            ->expects($this->once())
+            ->method('getProgress')
+            ->with(12345, WeeklyPlanManager::weekStartOf(new DateTimeImmutable()))
+            ->willReturn($progress);
+
+        self::assertSame($progress, $this->callTool('get-progress', []));
+    }
+
+    public function testUpdateDayPlanIsListedWithItsSchema(): void
+    {
+        $token = FakeAuthorizationServer::token();
+        $this->rpc('initialize', self::initializeParams(), token: $token);
+        $sessionId = (string) $this->client->getResponse()->headers->get('Mcp-Session-Id');
+        $this->rpc('notifications/initialized', token: $token, sessionId: $sessionId, id: null);
+
+        $tools = $this->rpc('tools/list', token: $token, sessionId: $sessionId)['result']['tools'];
+        $tool  = array_values(
+            array_filter($tools, static fn (array $tool): bool => $tool['name'] === 'update-day-plan'),
+        )[0];
+
+        self::assertSame(['year', 'week', 'day'], $tool['inputSchema']['required']);
+        $sports = $tool['inputSchema']['properties']['sports'];
+        self::assertSame(['Run', 'Bike', 'Swim', 'Tennis'], array_keys($sports['properties']));
+        self::assertFalse($sports['additionalProperties']);
+        self::assertFalse($tool['annotations']['readOnlyHint']);
+    }
+
+    public function testUpdateDayPlanAddsChangesAndRemovesSportsAndKeepsTheRestOfTheWeek(): void
+    {
+        $this->planRepository
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 52)
+            ->willReturn(self::plan());
+        $this->planManager
+            ->expects($this->once())
+            ->method('save')
+            ->with(
+                12345,
+                new DateTimeImmutable('2026-12-21'),
+                // Tue: Run added, Bike removed (0), renamed; Thu and the week's name as they were.
+                ['Tue' => ['Bike' => 0, 'Run' => 6], 'Thu' => ['Run' => 5.0]],
+                'Recovery week',
+                ['Tue' => 'Easy run'],
+                'FTP build phase 1 week 4',
+                ['Tue' => 'Recovery spin'],
+            )
+            ->willReturn(self::savedWeek(
+                ['Tue' => ['Run' => 6.0], 'Thu' => ['Run' => 5.0]],
+                ['Tue' => 'Easy run'],
+                ['Tue' => 'Recovery spin'],
+            ));
+
+        $day = $this->callTool(
+            'update-day-plan',
+            [
+                'year' => 2026,
+                'week' => 52,
+                'day' => 'Tue',
+                'sports' => ['Run' => 6, 'Bike' => 0],
+                'notes' => 'Easy run',
+                'name' => 'Recovery spin',
+            ],
+            token: self::writeToken(),
+        );
+
+        self::assertSame([
+            'year' => 2026,
+            'week' => 52,
+            'day' => 'Tue',
+            'date' => '2026-12-22',
+            'name' => 'Recovery spin',
+            'sports' => ['Run' => 6],
+            'notes' => 'Easy run',
+        ], $day);
+    }
+
+    public function testUpdateDayPlanOnlyChangesWhatIsGiven(): void
+    {
+        $this->planRepository->method('findOneByAthleteAndIsoWeek')->willReturn(self::plan());
+        $this->planManager
+            ->expects($this->once())
+            ->method('save')
+            // Bike changed; the notes stay.
+            ->with(
+                12345,
+                new DateTimeImmutable('2026-12-21'),
+                ['Tue' => ['Bike' => 25], 'Thu' => ['Run' => 5.0]],
+                'Recovery week',
+                ['Tue' => 'FTP ride: 6-8 x 5 min'],
+                'FTP build phase 1 week 4',
+                ['Tue' => 'FTP Ride 1hr & Legs'],
+            )
+            ->willReturn(self::savedWeek(
+                ['Tue' => ['Bike' => 25.0]],
+                ['Tue' => 'FTP ride: 6-8 x 5 min'],
+                ['Tue' => 'FTP Ride 1hr & Legs'],
+            ));
+
+        $day = $this->callTool(
+            'update-day-plan',
+            ['year' => 2026, 'week' => 52, 'day' => 'Tue', 'sports' => ['Bike' => 25]],
+            token: self::writeToken(),
+        );
+
+        self::assertSame(['Bike' => 25], $day['sports']);
+        self::assertSame('FTP ride: 6-8 x 5 min', $day['notes']);
+        self::assertSame('FTP Ride 1hr & Legs', $day['name']);
+    }
+
+    public function testUpdateWeekPlanChangesTheNameAndKeepsTheDays(): void
+    {
+        $this->planRepository->method('findOneByAthleteAndIsoWeek')->willReturn(self::plan());
+        $this->planManager
+            ->expects($this->once())
+            ->method('save')
+            // The notes stay.
+            ->with(
+                12345,
+                new DateTimeImmutable('2026-12-21'),
+                ['Tue' => ['Bike' => 20.0], 'Thu' => ['Run' => 5.0]],
+                'Recovery week',
+                ['Tue' => 'FTP ride: 6-8 x 5 min'],
+                'FTP build phase 2 week 1',
+                ['Tue' => 'FTP Ride 1hr & Legs'],
+            )
+            ->willReturn(['name' => 'FTP build phase 2 week 1'] + self::savedWeek([], [], []));
+
+        $week = $this->callTool(
+            'update-week-plan',
+            ['year' => 2026, 'week' => 52, 'name' => 'FTP build phase 2 week 1'],
+            token: self::writeToken(),
+        );
+
+        self::assertSame([
+            'year' => 2026,
+            'week' => 52,
+            'weekStart' => '2026-12-21',
+            'name' => 'FTP build phase 2 week 1',
+            'notes' => 'Recovery week',
+        ], $week);
+    }
+
+    public function testUpdateWeekPlanNeedsThePlanWriteScope(): void
+    {
+        $this->planManager->expects($this->never())->method('save');
+
+        $result = $this->callTool(
+            'update-week-plan',
+            ['year' => 2026, 'week' => 52, 'name' => 'Base'],
+            structured: false,
+        );
+
+        self::assertTrue($result['isError']);
+        self::assertSame('Updating the plan needs the plan:write scope.', $result['content'][0]['text']);
+    }
+
+    public function testUpdateDayPlanOfAWeekWithoutAPlan(): void
+    {
+        $this->planRepository->method('findOneByAthleteAndIsoWeek')->willReturn(null);
+        $this->planManager
+            ->expects($this->once())
+            ->method('save')
+            ->with(12345, new DateTimeImmutable('2026-12-28'), ['Sat' => ['Run' => 10]], null, [], null, [])
+            ->willReturn(self::savedWeek(['Sat' => ['Run' => 10.0]], [], []));
+
+        $day = $this->callTool(
+            'update-day-plan',
+            ['year' => 2026, 'week' => 53, 'day' => 'Sat', 'sports' => ['Run' => 10]],
+            token: self::writeToken(),
+        );
+
+        self::assertSame('2027-01-02', $day['date']);
+        self::assertSame(['Run' => 10], $day['sports']);
+        self::assertNull($day['notes']);
+    }
+
+    public function testUpdateDayPlanNeedsThePlanWriteScope(): void
+    {
+        $this->planManager->expects($this->never())->method('save');
+
+        $result = $this->callTool(
+            'update-day-plan',
+            ['year' => 2026, 'week' => 52, 'day' => 'Tue', 'sports' => ['Run' => 6]],
+            structured: false,
+        );
+
+        self::assertTrue($result['isError']);
+        self::assertSame('Updating the plan needs the plan:write scope.', $result['content'][0]['text']);
+    }
+
+    public function testAnInvalidUpdateIsAToolError(): void
+    {
+        $this->planRepository->method('findOneByAthleteAndIsoWeek')->willReturn(null);
+        $this->planManager
+            ->method('save')
+            ->willThrowException(new InvalidPlan('Run miles on Tue must be between 0 and 300.'));
+
+        $result = $this->callTool(
+            'update-day-plan',
+            ['year' => 2026, 'week' => 52, 'day' => 'Tue', 'sports' => ['Run' => 6]],
+            structured: false,
+            token: self::writeToken(),
+        );
+
+        self::assertTrue($result['isError']);
+        self::assertSame('Run miles on Tue must be between 0 and 300.', $result['content'][0]['text']);
+    }
+
+    private static function writeToken(): string
+    {
+        return FakeAuthorizationServer::token(['scope' => 'plan:read plan:write']);
+    }
+
+    /**
+     * What WeeklyPlanManager::save() returns.
+     *
+     * @param array<string, array<string, float>> $days
+     * @param array<string, string>               $dayNotes
+     * @param array<string, string>               $dayNames
+     *
+     * @return array{
+     *     weekStart: string,
+     *     days: array<string, array<string, float>>,
+     *     notes: string|null,
+     *     dayNotes: array<string, string>,
+     *     name: string|null,
+     *     dayNames: array<string, string>,
+     *     actual: null,
+     *     plannedAverage: null,
+     * }
+     */
+    private static function savedWeek(array $days, array $dayNotes, array $dayNames): array
+    {
+        return [
+            'weekStart' => '2026-12-21',
+            'days' => $days,
+            'notes' => 'Recovery week',
+            'dayNotes' => $dayNotes,
+            'name' => 'FTP build phase 1 week 4',
+            'dayNames' => $dayNames,
+            'actual' => null,
+            'plannedAverage' => null,
+        ];
+    }
+
     private static function plan(): StravaWeeklyPlan
     {
         $plan = new StravaWeeklyPlan(12345, new DateTimeImmutable('2026-12-21'));
@@ -163,6 +432,8 @@ final class PlanToolsTest extends WebTestCase
             ['Tue' => ['Bike' => 20], 'Thu' => ['Run' => 5]],
             'Recovery week',
             ['Tue' => 'FTP ride: 6-8 x 5 min'],
+            'FTP build phase 1 week 4',
+            ['Tue' => 'FTP Ride 1hr & Legs'],
         );
 
         return $plan;
@@ -175,9 +446,9 @@ final class PlanToolsTest extends WebTestCase
      *
      * @return array<string, mixed> the structured content, or the whole result when $structured is false
      */
-    private function callTool(string $name, array $arguments, bool $structured = true): array
+    private function callTool(string $name, array $arguments, bool $structured = true, string|null $token = null): array
     {
-        $token = FakeAuthorizationServer::token();
+        $token ??= FakeAuthorizationServer::token();
         $this->rpc('initialize', self::initializeParams(), token: $token);
         self::assertResponseIsSuccessful();
         $sessionId = (string) $this->client->getResponse()->headers->get('Mcp-Session-Id');

@@ -73,8 +73,21 @@ describe('WeekActionBar', () => {
         fireEvent.change(notes, { target: { value: 'Long run Saturday' } });
         fireEvent.click(button('Save notes'));
 
-        expect(onSaveNotes).toHaveBeenCalledWith(selected, 'Long run Saturday');
+        expect(onSaveNotes).toHaveBeenCalledWith(selected, 'Long run Saturday', '');
         expect(screen.queryByPlaceholderText(/Notes/)).not.toBeInTheDocument();
+    });
+
+    it('edits the name of the week with its notes', () => {
+        const selected = { ...week('2026-11-23', { Mon: { Run: 5 } }, 'Easy'), name: 'Base 1' };
+        const { onSaveNotes } = renderBar({ selection: [selected] });
+
+        fireEvent.click(button('Notes'));
+        const name = screen.getByLabelText('Week name');
+        expect(name).toHaveValue('Base 1');
+        fireEvent.change(name, { target: { value: 'FTP build phase 1 week 4' } });
+        fireEvent.click(button('Save notes'));
+
+        expect(onSaveNotes).toHaveBeenCalledWith(selected, 'Easy', 'FTP build phase 1 week 4');
     });
 
     it('opens with the current notes, not a discarded draft', () => {

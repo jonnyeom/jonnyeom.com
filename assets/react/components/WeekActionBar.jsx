@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { hasPlan, inputSize, MAX_WEEK_NOTES_LENGTH, weekLabel } from '../plan.js';
+import { hasPlan, inputSize, MAX_NAME_LENGTH, MAX_WEEK_NOTES_LENGTH, weekLabel } from '../plan.js';
 
 const BarButton = ({ label, icon, iconOnly = false, onClick, disabled = false, active = false }) => (
     <button
@@ -16,7 +16,7 @@ const BarButton = ({ label, icon, iconOnly = false, onClick, disabled = false, a
 
 /**
  * Bar acting on the selected weeks (tap / click weeks to select them): copy a week, paste the
- * copied week into every selected week, clear them, notes of a single week. Only rendered while weeks
+ * copied week into every selected week, clear them, name and notes of a single week. Only rendered while weeks
  * are selected; it floats at the bottom of the screen, so it doesn't move the grid and stays in
  * reach while scrolling.
  */
@@ -25,6 +25,7 @@ export default function WeekActionBar({ selection, copied, compact, onCopy, onPa
     // The parent gives the bar a key per selection, so this state starts fresh for each selection.
     const [notesOpen, setNotesOpen] = useState(false);
     const [notes, setNotes] = useState('');
+    const [name, setName] = useState('');
 
     const isSource = (candidate) => copied?.weekStart === candidate.weekStart;
     const pasteTargets = selection.filter((candidate) => !isSource(candidate));
@@ -49,6 +50,7 @@ export default function WeekActionBar({ selection, copied, compact, onCopy, onPa
                             iconOnly={compact}
                             onClick={() => {
                                 setNotes(week.notes ?? '');
+                                setName(week.name ?? '');
                                 setNotesOpen(!notesOpen);
                             }}
                             active={notesOpen}
@@ -59,6 +61,16 @@ export default function WeekActionBar({ selection, copied, compact, onCopy, onPa
             </div>
             {week && notesOpen && (
                 <div className="mt-2">
+                    <label className="is-sr-only" htmlFor="plan-week-name">Week name</label>
+                    <input
+                        id="plan-week-name"
+                        className={`input${inputSize(compact)} mb-2`}
+                        type="text"
+                        maxLength={MAX_NAME_LENGTH}
+                        placeholder="Name (e.g. FTP build phase 1 week 4)"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                    />
                     <textarea
                         className={`textarea${inputSize(compact)} mb-2`}
                         rows={3}
@@ -74,8 +86,8 @@ export default function WeekActionBar({ selection, copied, compact, onCopy, onPa
                             className="button is-small is-link mb-0"
                             onClick={() => {
                                 setNotesOpen(false);
-                                if (notes !== (week.notes ?? '')) {
-                                    onSaveNotes(week, notes);
+                                if (notes !== (week.notes ?? '') || name !== (week.name ?? '')) {
+                                    onSaveNotes(week, notes, name);
                                 }
                             }}
                         >

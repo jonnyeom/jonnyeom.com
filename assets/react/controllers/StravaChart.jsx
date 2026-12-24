@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import PlanChart from '../components/PlanChart.jsx';
 import useChartWeeks from '../components/useChartWeeks.js';
-import { chartWeeks } from '../plan.js';
 
 /**
  * The chart of the Plan page on the Progress page: planned and actual weekly miles and their 5-week
@@ -11,7 +10,7 @@ import { chartWeeks } from '../plan.js';
  */
 export default function StravaChart({ apiUrl, currentWeek }) {
     const [version, setVersion] = useState(0);
-    const { weeks: loaded, shownFrom, loadEarlier, loadLater } = useChartWeeks(apiUrl, currentWeek, version);
+    const { weeks, loadEarlier, loadLater } = useChartWeeks(apiUrl, currentWeek, version);
 
     useEffect(() => {
         const reload = () => setVersion((current) => current + 1);
@@ -19,14 +18,9 @@ export default function StravaChart({ apiUrl, currentWeek }) {
         return () => window.removeEventListener('strava:refreshed', reload);
     }, []);
 
-    const weeks = useMemo(
-        () => (loaded === null ? [] : chartWeeks(loaded, [], currentWeek, shownFrom)),
-        [loaded, currentWeek, shownFrom],
-    );
-
     return (
         <PlanChart
-            weeks={weeks}
+            weeks={weeks ?? []}
             currentWeek={currentWeek}
             onNearStart={loadEarlier}
             onNearEnd={loadLater}
