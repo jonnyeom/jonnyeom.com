@@ -283,7 +283,7 @@ describe('StravaPlanner', () => {
     });
 
     describe('the notes', () => {
-        it('shows them in full when tapped, also without editing', async () => {
+        it('opens them to edit when tapped', async () => {
             const notes = 'Long run Saturday.\nRecovery week after the race, keep it easy and short.';
             withNotes(notes);
             await renderPlanner();
@@ -292,7 +292,7 @@ describe('StravaPlanner', () => {
 
             const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
             expect(dialog).toHaveProperty('open', true);
-            expect(dialog).toHaveTextContent('Recovery week after the race, keep it easy and short.');
+            expect(within(dialog).getByLabelText('Week notes')).toHaveValue(notes);
 
             fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
             await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -308,7 +308,46 @@ describe('StravaPlanner', () => {
 
             fireEvent.click(dayCell('2026-11-23', 'notes'));
 
-            expect(await screen.findByRole('dialog', { name: 'Notes 11.23' })).toHaveTextContent('Taper');
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            expect(within(dialog).getByLabelText('Week name')).toHaveValue('Taper');
+            expect(within(dialog).getByLabelText('Week notes')).toHaveValue('');
+        });
+
+        it('saves the name and notes edited in the popup', async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            fireEvent.change(within(dialog).getByLabelText('Week name'), { target: { value: 'Recovery' } });
+            fireEvent.change(within(dialog).getByLabelText('Week notes'), { target: { value: 'Keep it easy' } });
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+            await waitFor(() => expect(puts()).toEqual([
+                ['/api/strava/plans/2026-11-23', expect.objectContaining({ name: 'Recovery', notes: 'Keep it easy' })],
+            ]));
+            expect(dayCell('2026-11-23', 'notes')).toHaveTextContent(/^Recovery$/);
+        });
+
+        it("discards what was typed when canceled, and doesn't save unchanged notes", async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+            let dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            fireEvent.change(within(dialog).getByLabelText('Week notes'), { target: { value: 'Discarded' } });
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+            fireEvent.click(dayCell('2026-11-23', 'notes'));
+            dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            expect(within(dialog).getByLabelText('Week notes')).toHaveValue('Easy week');
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+            await settle();
+
+            expect(puts()).toEqual([]);
         });
 
         it('closes with a tap outside the box', async () => {
@@ -317,11 +356,12 @@ describe('StravaPlanner', () => {
 
             fireEvent.click(dayCell('2026-11-23', 'notes'));
             const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
-            fireEvent.click(within(dialog).getByText('Easy week'));
+            const notes = within(dialog).getByLabelText('Week notes');
+            fireEvent.click(notes);
             expect(dialog).toHaveProperty('open', true);
 
             // Selecting the text, ending outside the box: stays open.
-            fireEvent.pointerDown(within(dialog).getByText('Easy week'));
+            fireEvent.pointerDown(notes);
             fireEvent.click(dialog);
             expect(dialog).toHaveProperty('open', true);
 
@@ -330,23 +370,53 @@ describe('StravaPlanner', () => {
             await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         });
 
-        it('shows them with Enter', async () => {
+        it('opens them with Enter', async () => {
             withNotes('Easy week');
             await renderPlanner();
 
             fireEvent.keyDown(dayCell('2026-11-23', 'notes'), { key: 'Enter' });
 
-            expect(await screen.findByRole('dialog', { name: 'Notes 11.23' })).toHaveTextContent('Easy week');
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            expect(within(dialog).getByLabelText('Week notes')).toHaveValue('Easy week');
         });
 
-        it('opens nothing for a week without notes', async () => {
+        it("opens on phones with the week bar's Notes, as their column is hidden", async () => {
+            const matchMedia = window.matchMedia;
+            window.matchMedia = (media) => ({ ...matchMedia(media), matches: media.startsWith('(max-width') });
+            try {
+                withNotes('Easy week');
+                await renderPlanner();
+                expect(dayCell('2026-11-23', 'notes')).toBeNull();
+
+                tap(weekCell('2026-11-23'));
+                fireEvent.click(await screen.findByRole('button', { name: 'Notes' }));
+
+                const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+                expect(within(dialog).getByLabelText('Week notes')).toHaveValue('Easy week');
+            } finally {
+                window.matchMedia = matchMedia;
+            }
+        });
+
+        it("opens with the title of the week's bar", async () => {
+            withNotes('Easy week');
+            await renderPlanner();
+
+            tap(weekCell('2026-11-23'));
+            fireEvent.click(await screen.findByRole('button', { name: 'Week of 11.23' }));
+
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.23' });
+            expect(within(dialog).getByLabelText('Week notes')).toHaveValue('Easy week');
+        });
+
+        it('adds them to a week without any', async () => {
             withNotes('Easy week');
             await renderPlanner();
 
             fireEvent.click(dayCell('2026-11-30', 'notes'));
-            await settle();
 
-            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            const dialog = await screen.findByRole('dialog', { name: 'Notes 11.30' });
+            expect(within(dialog).getByLabelText('Week name')).toHaveValue('');
         });
     });
 
@@ -415,8 +485,14 @@ describe('StravaPlanner', () => {
             : respond(url, options)));
         await renderPlanner();
 
-        // The name, then the notes.
-        expect(dayCell('2026-11-16', 'notes')).toHaveTextContent('FTP build phase 1 week 4 · Build');
+        // The name only; tapping it shows the notes too.
+        expect(dayCell('2026-11-16', 'notes')).toHaveTextContent(/^FTP build phase 1 week 4$/);
+        fireEvent.click(dayCell('2026-11-16', 'notes'));
+        const dialog = await screen.findByRole('dialog', { name: 'Notes 11.16' });
+        expect(within(dialog).getByLabelText('Week name')).toHaveValue('FTP build phase 1 week 4');
+        expect(within(dialog).getByLabelText('Week notes')).toHaveValue('Build');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
         // Kept when the day is edited.
         tap(dayCell('2026-11-16', 'Mon'));

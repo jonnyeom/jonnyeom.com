@@ -27,6 +27,7 @@ import {
     MAX_DAY_NOTES_LENGTH,
     MAX_MILES,
     MAX_NAME_LENGTH,
+    MAX_WEEK_NOTES_LENGTH,
     normalizeWeek,
     relativeMiles,
     round1,
@@ -151,21 +152,17 @@ const dayTooltip = ({ value: { sports, note, name } }) => {
 };
 
 /**
- * Week cell: the week; on phones a dot for its name or notes (their column is hidden; without editing,
- * tapping the week shows them). Its tooltip has the name.
+ * Week cell: the week; on phones a dot for its name or notes (their column is hidden). Its tooltip has the
+ * name.
  */
 const WeekCellRenderer = ({ data, compact }) => (
     <span>{weekLabel(data.weekStart)}{compact && (data.notes || data.name) && <span className="has-text-grey"> •</span>}</span>
 );
 
-/** Notes cell: the week's name (bold), then its notes. */
-const NotesCellRenderer = ({ data }) => (
-    <span>
-        {data.name && <span className="has-text-weight-semibold">{data.name}</span>}
-        {data.name && data.notes && ' · '}
-        {data.notes}
-    </span>
-);
+/** Notes cell: the week's name, or its notes when it has none. Tapping it shows both. */
+const NotesCellRenderer = ({ data }) => (data.name
+    ? <span className="has-text-weight-semibold">{data.name}</span>
+    : <span>{data.notes}</span>);
 
 // The sports with miles of the popup's inputs.
 const draftSports = (draft) => Object.fromEntries(SPORTS
@@ -270,9 +267,55 @@ const DayEditor = ({ value, onValueChange, stopEditing, colDef, data, compact })
     );
 };
 
-// Tapping the notes (or Enter on them) shows them in full, with the week's name. On phones (no Notes column)
-// tapping the week selects it, and its bar shows the notes.
-const opensNotes = (colDef, data) => Boolean(data.notes || data.name) && colDef.field === 'notes';
+// Tapping the notes (or Enter on them) edits the week's name and notes in a popup. On phones (no Notes
+// column) the week bar's Notes opens it.
+const opensNotes = (colDef) => colDef.field === 'notes';
+
+/** The popup's editor of the week's name and notes: Save saves them if changed, Cancel closes it. */
+const WeekNotesEditor = ({ week, compact, onSave, onClose }) => {
+    const [name, setName] = useState(week.name ?? '');
+    const [notes, setNotes] = useState(week.notes ?? '');
+
+    return (
+        <>
+            <label className="is-sr-only" htmlFor="strava-plan-notes-name">Week name</label>
+            <input
+                id="strava-plan-notes-name"
+                className={`input${inputSize(compact)} mb-2`}
+                type="text"
+                maxLength={MAX_NAME_LENGTH}
+                placeholder="Name (e.g. FTP build phase 1 week 4)"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+            />
+            <label className="is-sr-only" htmlFor="strava-plan-notes-text">Week notes</label>
+            <textarea
+                id="strava-plan-notes-text"
+                className={`textarea${inputSize(compact)} mb-2`}
+                rows={4}
+                maxLength={MAX_WEEK_NOTES_LENGTH}
+                placeholder="Notes (e.g. long run Saturday, recovery week)"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+            />
+            <div className="buttons is-right mb-0">
+                <button type="button" className="button is-small mb-0" onClick={onClose}>Cancel</button>
+                <button
+                    type="button"
+                    className="button is-small is-link mb-0"
+                    onClick={() => {
+                        if (name !== (week.name ?? '') || notes !== (week.notes ?? '')) {
+                            onSave(name, notes);
+                        }
+                        onClose();
+                    }}
+                >
+                    Save
+                </button>
+            </div>
+        </>
+    );
+};
 
 export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek = null }) {
     const importInput = useRef(null);
@@ -606,7 +649,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
                 'has-text-danger': ({ value }) => value !== null && value < 0,
             },
         },
-        // Tapped: the notes in full. Edited from the week bar (select the week, Notes).
+        // Tapped: the week's name and notes, to edit, in a popup.
         {
             headerName: 'Notes',
             field: 'notes',
@@ -614,7 +657,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
             flex: 2,
             cellRenderer: NotesCellRenderer,
             tooltipValueGetter: ({ data }) => [data.name, data.notes].filter(Boolean).join('\n') || undefined,
-            cellClassRules: { 'is-clickable': ({ data }) => Boolean(data.notes || data.name) },
+            cellClass: 'is-clickable',
         }]),
     ], [compact, touch]);
 
@@ -668,7 +711,7 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
 
     // Tapping a week adds it to / removes it from the selection; tapping a day edits it.
     const onCellClicked = ({ colDef, data, event, api: grid }) => {
-        if (opensNotes(colDef, data)) {
+        if (opensNotes(colDef)) {
             setNotesWeek(data);
             return;
         }
@@ -712,10 +755,10 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
     // Ctrl/⌘+C copies the focused day, or the focused week in the other columns. Ctrl/⌘+V pastes what was
     // copied last: a day into the selected days (or the focused day when none are), a week as above.
     // Escape unselects the days and forgets what was copied. Left alone in an open editor, where they
-    // copy and paste text. Enter on notes shows them in full.
+    // copy and paste text. Enter on notes opens them to edit.
     const onCellKeyDown = ({ event, data, colDef, api: grid }) => {
         // Not a held key: its repeats would close (Close has the focus) and open them again.
-        if (event.key === 'Enter' && !event.repeat && opensNotes(colDef, data)) {
+        if (event.key === 'Enter' && !event.repeat && opensNotes(colDef)) {
             setNotesWeek(data);
             return;
         }
@@ -794,7 +837,8 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
         }
     };
 
-    // The notes open as a modal dialog over the page; Escape, Close or a tap outside the box closes it.
+    // The notes open as a modal dialog over the page; Escape, Close or a tap outside the box closes it
+    // without saving.
     const notesOpen = notesWeek !== null;
     useEffect(() => {
         const dialog = notesDialog.current;
@@ -893,14 +937,13 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
                 {selection.length > 0 && (
                     <>
                         <WeekActionBar
-                            key={selectedWeeks.join(',')}
                             selection={selection}
                             copied={copied?.week}
                             compact={compact}
                             onCopy={copyWeek}
                             onPaste={(targets) => pasteWeeks(copied.week, targets)}
                             onClear={clearWeeks}
-                            onSaveNotes={(week, notes, name) => updateWeek(week.weekStart, () => ({ notes, name }))}
+                            onEditNotes={setNotesWeek}
                             onClose={() => setSelectedWeeks([])}
                         />
                         {/* Highlights the selected rows without redrawing the grid (which would close an open editor). */}
@@ -996,8 +1039,12 @@ export default function StravaPlanner({ apiUrl, currentWeek: initialCurrentWeek 
                                 </p>
                                 <button type="button" className="delete ml-3" aria-label="Close" onClick={() => notesDialog.current.close()} />
                             </div>
-                            {notesWeek.name && <p className="has-text-weight-semibold mb-1">{notesWeek.name}</p>}
-                            <p className="mb-0" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{notesWeek.notes}</p>
+                            <WeekNotesEditor
+                                week={notesWeek}
+                                compact={compact}
+                                onSave={(name, notes) => updateWeek(notesWeek.weekStart, () => ({ name, notes }))}
+                                onClose={() => notesDialog.current.close()}
+                            />
                         </div>
                     </dialog>
                 )}
