@@ -239,3 +239,20 @@ h6:hover .heading-permalink,
     border: 1px solid var(--bulma-border);
   }
 }
+
+// Shown while loading (data-loading) or resetting (.is-resetting, set by strava-refresh).
+.strava-loading,
+.strava-resetting {
+    display: none;
+}
+
+.is-resetting .strava-resetting {
+    display: inline;
+}
+
+// Reset clicked while the page-open refresh runs: Reset looks like it overrode it. !important beats
+// the inline style of data-loading.
+.is-resetting .strava-notice,
+.is-resetting .strava-loading {
+    display: none !important;
+}

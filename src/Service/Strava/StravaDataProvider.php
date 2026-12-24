@@ -21,14 +21,14 @@ use function array_key_exists;
 use function array_map;
 use function array_merge;
 use function array_reverse;
+use function array_slice;
 use function array_values;
 use function assert;
 use function count;
 use function date;
 use function min;
-use function strcmp;
+use function sprintf;
 use function strtotime;
-use function usort;
 
 /**
  * Reads the weekly stats from the database, and refreshes them from Strava on demand.
@@ -36,7 +36,8 @@ use function usort;
  * The database is the source of truth for the stats page. Strava is only called to:
  * - refresh the latest week(s): refresh() (Refresh button) and refreshLatestStats()
  *   (app:strava:refresh-stats command);
- * - reload the whole history: reset() (Reset button).
+ * - reload the last RESET_MONTHS months: reset() (Reset button);
+ * - load the weeks before the oldest stored one: loadOlderWeeks() ("Load more" past the stored weeks).
  */
 class StravaDataProvider
 {
@@ -45,6 +46,11 @@ class StravaDataProvider
 
     /** Previous weeks needed for the 5-week average. */
     private const int HISTORY_WEEKS = 4;
+
+    private const int DAY = 86400;
+
+    /** Months Reset loads; older weeks load on demand with loadOlderWeeks(). */
+    private const int RESET_MONTHS = 4;
 
     public function __construct(
         private readonly RequestStack $requestStack,
@@ -95,7 +101,7 @@ class StravaDataProvider
     }
 
     /**
-     * Reset button: deletes the stored weeks and reloads the whole history from Strava.
+     * Reset button: deletes the stored weeks and reloads the last RESET_MONTHS months from Strava.
      *
      * @return array<int, WeeklyStat> all stored weeks, newest first
      *
@@ -106,7 +112,34 @@ class StravaDataProvider
     {
         $athleteId = $this->getConnectedAthleteId();
 
-        return $this->reloadAllWeeks($athleteId, $this->getApiToken($athleteId));
+        return $this->reloadRecentWeeks($athleteId, $this->getApiToken($athleteId));
+    }
+
+    /**
+     * "Load more" past the stored weeks: loads the $count weeks before the oldest stored week from
+     * Strava and stores them. Nothing stored yet: loads the last RESET_MONTHS months instead.
+     *
+     * @return array<int, WeeklyStat> the loaded weeks, newest first
+     *
+     * @throws AccessTokenMissing
+     * @throws IdentityProviderException
+     */
+    public function loadOlderWeeks(int $count): array
+    {
+        $athleteId   = $this->getConnectedAthleteId();
+        $accessToken = $this->getApiToken($athleteId);
+
+        $oldestStored = $this->weeklyStatRepository->findOldestForAthlete($athleteId);
+        if (! $oldestStored instanceof StravaWeeklyStat) {
+            return $this->reloadRecentWeeks($athleteId, $accessToken);
+        }
+
+        $lastMonday  = $oldestStored->getWeekStart()->modify('-1 week');
+        $firstMonday = $lastMonday->modify(sprintf('-%d weeks', $count - 1));
+        $weeklyStats = $this->fetchWeeks($firstMonday, $lastMonday, $accessToken);
+        $this->weeklyStatRecorder->record($athleteId, $weeklyStats);
+
+        return $weeklyStats;
     }
 
     /**
@@ -132,8 +165,8 @@ class StravaDataProvider
      */
     public function recalculateStoredStats(int $athleteId): array
     {
-        // Every week from the first activity is stored (also the weeks without), so the 5-week
-        // averages can be calculated from these alone.
+        // Every week since the last Reset is stored (also the weeks without). The weeks before the oldest
+        // aren't, so the oldest HISTORY_WEEKS weeks' 5-week averages use fewer weeks until the next Reset.
         $weeklyStats = array_map(
             static fn (StravaWeeklyStat $stat): WeeklyStat => $stat->toWeeklyStat(),
             $this->weeklyStatRepository->findAllForAthlete($athleteId),
@@ -206,7 +239,7 @@ class StravaDataProvider
      * but also any week that ended since the last refresh (e.g. a Sunday run before a Monday
      * refresh). The 5-week averages use the stored weeks before them.
      *
-     * Nothing stored yet: loads the whole history instead.
+     * Nothing stored yet: loads the last RESET_MONTHS months instead.
      *
      * @return array<int, WeeklyStat> the refreshed weeks, newest first
      *
@@ -216,7 +249,7 @@ class StravaDataProvider
     {
         $latestStored = $this->weeklyStatRepository->findLatestForAthlete($athleteId, 1)[0] ?? null;
         if (! $latestStored instanceof StravaWeeklyStat) {
-            return $this->reloadAllWeeks($athleteId, $accessToken);
+            return $this->reloadRecentWeeks($athleteId, $accessToken);
         }
 
         $firstMonday = $latestStored->getWeekStart();
@@ -229,7 +262,7 @@ class StravaDataProvider
             array_reverse($this->weeklyStatRepository->findBeforeWeek($athleteId, $firstMonday, self::HISTORY_WEEKS)),
         );
 
-        $weeklyStats = $this->calculateWeeklyStats($activities, $firstMonday, $history);
+        $weeklyStats = $this->calculateWeeklyStats($activities, $firstMonday, $this->mondayOf('now'), $history);
 
         // The database is what the page shows, so a failed save must surface here.
         $this->weeklyStatRecorder->record($athleteId, $weeklyStats);
@@ -238,19 +271,19 @@ class StravaDataProvider
     }
 
     /**
-     * Fetches all activities from Strava and replaces every stored week.
+     * Fetches the last RESET_MONTHS months from Strava and replaces every stored week.
      *
      * @return array<int, WeeklyStat> all weeks, newest first
      *
      * @throws IdentityProviderException
      */
-    private function reloadAllWeeks(int $athleteId, AccessToken $accessToken): array
+    private function reloadRecentWeeks(int $athleteId, AccessToken $accessToken): array
     {
-        $activities = $this->sortByStartDate($this->fetchActivities('0', $accessToken));
-
-        $weeklyStats = $activities === []
-            ? []
-            : $this->calculateWeeklyStats($activities, $this->mondayOf((string) $activities[0]['start_date_local']), []);
+        $weeklyStats = $this->fetchWeeks(
+            $this->mondayOf(sprintf('-%d months', self::RESET_MONTHS)),
+            $this->mondayOf('now'),
+            $accessToken,
+        );
 
         $this->weeklyStatRecorder->replaceAll($athleteId, $weeklyStats);
 
@@ -258,21 +291,54 @@ class StravaDataProvider
     }
 
     /**
-     * Groups the activities into every week from $firstMonday up to this week (weeks without
+     * Fetches the weeks from $firstMonday to $lastMonday from Strava. The HISTORY_WEEKS weeks before
+     * $firstMonday are fetched too, for the 5-week averages, but not returned.
+     *
+     * @return array<int, WeeklyStat> the weeks from $firstMonday to $lastMonday, newest first
+     *
+     * @throws IdentityProviderException
+     */
+    private function fetchWeeks(
+        DateTimeImmutable $firstMonday,
+        DateTimeImmutable $lastMonday,
+        AccessToken $accessToken,
+    ): array {
+        $historyMonday = $firstMonday->modify(sprintf('-%d weeks', self::HISTORY_WEEKS));
+
+        // Strava filters on the UTC start time, the weeks on the local one: a day more on both sides, so the
+        // first Monday and the last Sunday are complete in any timezone. Activities outside the weeks are
+        // left out by calculateWeeklyStats().
+        $activities = $this->fetchActivities(
+            (string) ($this->toTimestamp($historyMonday) - self::DAY),
+            $accessToken,
+            (string) ($this->toTimestamp($lastMonday->modify('+1 week')) + self::DAY),
+        );
+
+        $weeklyStats = $this->calculateWeeklyStats($activities, $historyMonday, $lastMonday, []);
+
+        // Newest first: the history weeks are the last HISTORY_WEEKS.
+        return array_slice($weeklyStats, 0, count($weeklyStats) - self::HISTORY_WEEKS);
+    }
+
+    /**
+     * Groups the activities into every week from $firstMonday to $lastMonday (weeks without
      * activities included) and calculates the metrics. $history holds the stored weeks right
      * before $firstMonday (oldest first) and is only used for the 5-week averages.
      *
      * @param array<int, mixed> $activities
      * @param WeeklyStat[]      $history
      *
-     * @return array<int, WeeklyStat> the weeks from $firstMonday, newest first
+     * @return array<int, WeeklyStat> the weeks from $firstMonday to $lastMonday, newest first
      */
-    private function calculateWeeklyStats(array $activities, DateTimeImmutable $firstMonday, array $history): array
-    {
+    private function calculateWeeklyStats(
+        array $activities,
+        DateTimeImmutable $firstMonday,
+        DateTimeImmutable $lastMonday,
+        array $history,
+    ): array {
         $weeklyStats = [];
         $monday      = $firstMonday;
-        $thisMonday  = $this->mondayOf('now');
-        while ($monday <= $thisMonday) {
+        while ($monday <= $lastMonday) {
             $weeklyStats[$monday->format('o.W')] = new WeeklyStat($monday->format('Y-m-d'));
             $monday                              = $monday->modify('+1 week');
         }
@@ -293,21 +359,6 @@ class StravaDataProvider
         return array_reverse($weeklyStats);
     }
 
-    /**
-     * @param array<int, mixed> $activities
-     *
-     * @return array<int, mixed>
-     */
-    private function sortByStartDate(array $activities): array
-    {
-        usort($activities, static fn (array $a, array $b): int => strcmp(
-            (string) $a['start_date_local'],
-            (string) $b['start_date_local'],
-        ));
-
-        return $activities;
-    }
-
     private function mondayOf(string $date): DateTimeImmutable
     {
         return new DateTimeImmutable(date('Y-m-d', (int) strtotime('monday this week', (int) strtotime($date))));
@@ -320,20 +371,21 @@ class StravaDataProvider
     }
 
     /**
-     * Fetches all activities after the given Unix timestamp, following Strava's pagination.
+     * Fetches all activities after the given Unix timestamp (and before $before, if given), following
+     * Strava's pagination.
      *
      * @return array<int, mixed>
      *
      * @throws IdentityProviderException
      */
-    private function fetchActivities(string $after, AccessToken $accessToken): array
+    private function fetchActivities(string $after, AccessToken $accessToken, string|null $before = null): array
     {
         $apiClient = $this->clientProvider->getAPIClient($accessToken->getToken());
 
         $page       = 1;
         $activities = [];
         do {
-            $response   = $apiClient->getAthleteActivities(null, $after, $page, self::ACTIVITIES_PER_PAGE);
+            $response   = $apiClient->getAthleteActivities($before, $after, $page, self::ACTIVITIES_PER_PAGE);
             $activities = array_merge($activities, $response);
             $page++;
         } while (count($response) === self::ACTIVITIES_PER_PAGE);
@@ -358,6 +410,10 @@ class StravaDataProvider
 
             throw new AccessTokenMissing();
         }
+
+        // The session is locked until it's saved (PdoSessionHandler), and the Strava calls that follow can
+        // take long: save it now, so the athlete's other requests (e.g. the Plan page) don't wait for them.
+        $session->save();
 
         return $athleteId;
     }

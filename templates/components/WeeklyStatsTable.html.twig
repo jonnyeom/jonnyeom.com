@@ -6,8 +6,11 @@
         {% set weeklyStats = this.weeklyStats %}
         <div class="is-flex is-align-items-center is-justify-content-flex-end mb-3">
             {% if this.notice %}
-                <span class="has-text-success is-size-7 mr-3">{{ this.notice }}</span>
+                <span class="strava-notice has-text-success is-size-7 mr-3" data-loading="hide">{{ this.notice }}</span>
             {% endif %}
+            {# Hidden until loading (styles: .strava-loading); Resetting shows while a Reset is under way (strava-refresh). #}
+            <span class="strava-loading has-text-grey is-size-7 mr-3" data-loading="action(refresh)|show">Loading recent activities</span>
+            <span class="strava-resetting has-text-grey is-size-7 mr-3">Resetting activity data</span>
             <div class="buttons has-addons mb-0">
                 <button
                     data-action="live#action"
@@ -20,17 +23,24 @@
                     <span>Refresh</span>
                 </button>
                 <button
-                    data-action="live#action"
+                    data-action="strava-refresh#reset live#action"
                     data-live-action-param="reset"
                     data-loading="action(reset)|addClass(is-loading)"
                     class="button is-small mb-0"
-                    title="Delete the stored stats and reload your whole history from Strava"
+                    title="Delete the stored stats and reload the last 4 months from Strava"
                 >
                     <span class="icon"><i class="fas fa-clock-rotate-left"></i></span>
                     <span>Reset</span>
                 </button>
             </div>
         </div>
+
+        {% if this.wasReset %}
+            <div class="notification is-success is-light">
+                Your activity data has been reset
+                <span class="icon"><i class="fas fa-person-running"></i></span>
+            </div>
+        {% endif %}
 
         {% if this.actionError %}
             <div class="notification is-danger is-light">{{ this.actionError }}</div>
@@ -126,14 +136,10 @@
         </div>
 
         <div class="has-text-centered py-4">
-            {% if weeklyStats is not empty and this.missingWeeks %}
-                <p class="is-size-7 has-text-grey mb-2">
-                    Showing all stored weeks. Click <b>Reset</b> to reload your whole history from Strava.
-                </p>
-            {% endif %}
             <button
                 data-action="live#action"
                 data-live-action-param="loadMore"
+                data-loading="action(loadMore)|addClass(is-loading)"
                 class="button"
             >
                 Load more
