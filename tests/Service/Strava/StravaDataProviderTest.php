@@ -32,6 +32,7 @@ use function array_values;
 use function date_default_timezone_get;
 use function date_default_timezone_set;
 use function gmdate;
+use function round;
 use function strtotime;
 use function time;
 
@@ -41,7 +42,8 @@ final class StravaDataProviderTest extends TestCase
 
     private const int OTHER_ALLOWED_ATHLETE_ID = 67890;
 
-    private const int WEEK = 7 * 86400;
+    private const int DAY  = 86400;
+    private const int WEEK = 7 * self::DAY;
 
     private Session $session;
 
@@ -338,9 +340,9 @@ final class StravaDataProviderTest extends TestCase
             ->with(self::OTHER_ALLOWED_ATHLETE_ID)
             ->willReturn($this->validToken());
         $this->stubActivities([]);
-        $this->recorder->expects($this->once())->method('replaceAll')->with(self::OTHER_ALLOWED_ATHLETE_ID, []);
+        $this->recorder->expects($this->once())->method('replaceAll')->with(self::OTHER_ALLOWED_ATHLETE_ID);
 
-        self::assertSame([], $this->provider->reset());
+        $this->provider->reset();
     }
 
     public function testRefreshWhenThisWeekIsStoredOnlyRefreshesThisWeek(): void
@@ -362,50 +364,45 @@ final class StravaDataProviderTest extends TestCase
         self::assertSame(5000.0, $stats[0]->getFiveWeekAverage());
     }
 
-    public function testRefreshWithNothingStoredLoadsTheWholeHistory(): void
+    public function testRefreshWithNothingStoredLoadsTheLastFourMonths(): void
     {
         $this->connectAllowedAthlete();
         $this->repository->method('findLatestForAthlete')->willReturn([]);
         $this->repository->expects($this->never())->method('findBeforeWeek');
-
-        $this->stravaClient
-            ->expects($this->once())
-            ->method('getAthleteActivities')
-            ->with(null, '0', 1, 200)
-            ->willReturn([
-                $this->activity('Run', 5000.0, $this->mondayThisWeek + 3600),
-                $this->activity('Run', 8000.0, $this->mondayThisWeek - 2 * self::WEEK + 3600),
-            ]);
+        $this->stubActivities([$this->activity('Run', 5000.0, $this->mondayThisWeek + 3600)]);
 
         $this->recorder->expects($this->never())->method('record');
         $this->recorder
             ->expects($this->once())
             ->method('replaceAll')
-            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf(3));
+            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf($this->resetWeekCount()));
 
         $stats = $this->provider->refresh();
 
-        // From the first activity's week to this week, including the empty week in between.
-        self::assertCount(3, $stats);
         self::assertSame(5000.0, $stats[0]->getTotalDistance());
-        self::assertSame(0.0, $stats[1]->getTotalDistance());
-        self::assertSame(8000.0, $stats[2]->getTotalDistance());
-        self::assertEqualsWithDelta((8000.0 + 0.0 + 5000.0) / 3, $stats[0]->getFiveWeekAverage(), 0.001);
     }
 
-    public function testResetReloadsTheWholeHistoryAndReplacesTheStoredWeeks(): void
+    public function testResetReloadsTheLastFourMonthsAndReplacesTheStoredWeeks(): void
     {
         $this->connectAllowedAthlete();
 
         // Reset ignores what is stored.
         $this->repository->expects($this->never())->method('findLatestForAthlete');
 
+        $resetMonday   = $this->resetMonday();
+        $historyMonday = $resetMonday - 4 * self::WEEK;
         $this->stravaClient
             ->expects($this->once())
             ->method('getAthleteActivities')
-            ->with(null, '0', 1, 200)
+            // From the 4 weeks before (for the 5-week averages) up to the end of this week, a day more on both
+            // sides: Strava filters on the UTC time, the weeks are local.
+            ->with((string) ($this->mondayThisWeek + self::WEEK + self::DAY), (string) ($historyMonday - self::DAY), 1, 200)
             ->willReturn([
-                $this->activity('Run', 8000.0, $this->mondayThisWeek - self::WEEK + 3600),
+                // Local times out of the weeks, inside the padding: left out.
+                $this->activity('Run', 99999.0, $historyMonday - 3600),
+                $this->activity('Run', 99999.0, $this->mondayThisWeek + self::WEEK + 3600),
+                $this->activity('Run', 10000.0, $historyMonday + 3600),
+                $this->activity('Run', 8000.0, $resetMonday + 3600),
                 $this->activity('Run', 5000.0, $this->mondayThisWeek + 3600),
             ]);
 
@@ -424,11 +421,31 @@ final class StravaDataProviderTest extends TestCase
 
         $stats = $this->provider->reset();
 
-        self::assertCount(2, $stats);
+        // Every week from 4 months ago to this week; the history weeks aren't stored.
+        self::assertCount($this->resetWeekCount(), $stats);
         self::assertSame(5000.0, $stats[0]->getTotalDistance());
-        self::assertSame(6500.0, $stats[0]->getFiveWeekAverage());
-        self::assertSame(8000.0, $stats[1]->getTotalDistance());
+        $oldest = $stats[$this->resetWeekCount() - 1];
+        self::assertSame(gmdate('Y-m-d', $resetMonday), $oldest->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(8000.0, $oldest->getTotalDistance());
+        self::assertSame(18000.0 / 5, $oldest->getFiveWeekAverage());
         self::assertSame($stats, $replaced);
+    }
+
+    public function testTheSessionIsSavedBeforeCallingStrava(): void
+    {
+        $this->connectAllowedAthlete();
+
+        // A saved session is no longer locked: the athlete's other requests don't wait for Strava.
+        $this->stravaClient
+            ->expects($this->once())
+            ->method('getAthleteActivities')
+            ->willReturnCallback(function (): array {
+                self::assertFalse($this->session->isStarted());
+
+                return [];
+            });
+
+        $this->provider->reset();
     }
 
     public function testResetFollowsStravaPagination(): void
@@ -448,7 +465,7 @@ final class StravaDataProviderTest extends TestCase
         self::assertSame(201, $stats[0]->getActivityCount());
     }
 
-    public function testResetWithoutActivitiesClearsTheStoredWeeks(): void
+    public function testResetWithoutActivitiesStoresEmptyWeeks(): void
     {
         $this->connectAllowedAthlete();
         $this->stubActivities([]);
@@ -456,9 +473,57 @@ final class StravaDataProviderTest extends TestCase
         $this->recorder
             ->expects($this->once())
             ->method('replaceAll')
-            ->with(self::ALLOWED_ATHLETE_ID, []);
+            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf($this->resetWeekCount()));
 
-        self::assertSame([], $this->provider->reset());
+        $stats = $this->provider->reset();
+
+        self::assertSame(0.0, $stats[0]->getTotalDistance());
+    }
+
+    public function testLoadOlderWeeksLoadsTheWeeksBeforeTheOldestStoredWeek(): void
+    {
+        $this->connectAllowedAthlete();
+
+        $oldestMonday  = $this->mondayThisWeek - 10 * self::WEEK;
+        $firstMonday   = $oldestMonday - 3 * self::WEEK;
+        $historyMonday = $firstMonday - 4 * self::WEEK;
+        $this->repository->method('findOldestForAthlete')->willReturn($this->storedWeek($oldestMonday, 1000.0));
+        $this->stravaClient
+            ->expects($this->once())
+            ->method('getAthleteActivities')
+            // Up to the oldest stored week, with the 4 weeks before for the 5-week averages; a day more on both
+            // sides (Strava filters on the UTC time).
+            ->with((string) ($oldestMonday + self::DAY), (string) ($historyMonday - self::DAY), 1, 200)
+            ->willReturn([
+                // A late Sunday (local) of the newest week: counted.
+                $this->activity('Run', 1000.0, $oldestMonday - 3600),
+                $this->activity('Run', 10000.0, $historyMonday + 3600),
+                $this->activity('Run', 4000.0, $oldestMonday - self::WEEK + 3600),
+            ]);
+        $this->recorder->expects($this->once())->method('record')->with(self::ALLOWED_ATHLETE_ID, $this->countOf(3));
+        $this->recorder->expects($this->never())->method('replaceAll');
+
+        $stats = $this->provider->loadOlderWeeks(3);
+
+        self::assertCount(3, $stats);
+        self::assertSame(gmdate('Y-m-d', $oldestMonday - self::WEEK), $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(5000.0, $stats[0]->getTotalDistance());
+        self::assertSame(gmdate('Y-m-d', $firstMonday), $stats[2]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(10000.0 / 5, $stats[2]->getFiveWeekAverage());
+    }
+
+    public function testLoadOlderWeeksWithNothingStoredLoadsTheLastFourMonths(): void
+    {
+        $this->connectAllowedAthlete();
+        $this->repository->method('findOldestForAthlete')->willReturn(null);
+        $this->stubActivities([]);
+
+        $this->recorder
+            ->expects($this->once())
+            ->method('replaceAll')
+            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf($this->resetWeekCount()));
+
+        $this->provider->loadOlderWeeks(10);
     }
 
     public function testRefreshFailsWhenStoringFails(): void
@@ -575,6 +640,17 @@ final class StravaDataProviderTest extends TestCase
         $this->connectAllowedAthlete();
 
         self::assertTrue($this->provider->confirmConnection());
+    }
+
+    /** The Monday of the week 4 months ago: the oldest week Reset loads. */
+    private function resetMonday(): int
+    {
+        return (int) strtotime('monday this week', (int) strtotime('-4 months'));
+    }
+
+    private function resetWeekCount(): int
+    {
+        return (int) round(($this->mondayThisWeek - $this->resetMonday()) / self::WEEK) + 1;
     }
 
     private function connectAllowedAthlete(): void

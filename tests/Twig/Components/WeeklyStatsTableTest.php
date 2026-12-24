@@ -94,15 +94,33 @@ final class WeeklyStatsTableTest extends KernelTestCase
         $this->assertStringNotContainsString('No stored data yet', $rendered);
     }
 
-    public function testFewerStoredWeeksThanRequestedShowsHint(): void
+    public function testLoadMorePastTheStoredWeeksLoadsTheOlderWeeksFromStrava(): void
     {
+        // 25 stored weeks before Load more, all 30 after.
         $this->stravaDataProvider
             ->method('getStoredWeeklyStats')
-            ->willReturn($this->buildWeeklyStats(3));
+            ->willReturnOnConsecutiveCalls($this->buildWeeklyStats(25), $this->buildWeeklyStats(30));
+        $this->stravaDataProvider
+            ->expects($this->once())
+            ->method('loadOlderWeeks')
+            ->with(5)
+            ->willReturn($this->buildWeeklyStats(5));
 
-        $rendered = (string) $this->createLiveComponent('WeeklyStatsTable')->render();
+        $component = new WeeklyStatsTable($this->stravaDataProvider, $this->createMock(LoggerInterface::class));
+        $component->loadMore();
 
-        $this->assertStringContainsString('Showing all stored weeks', $rendered);
+        $this->assertCount(30, $component->getWeeklyStats());
+    }
+
+    public function testLoadMoreWithinTheStoredWeeksDoesNotCallStrava(): void
+    {
+        $this->stravaDataProvider->method('getStoredWeeklyStats')->willReturn($this->buildWeeklyStats(30));
+        $this->stravaDataProvider->expects($this->never())->method('loadOlderWeeks');
+
+        $component = new WeeklyStatsTable($this->stravaDataProvider, $this->createMock(LoggerInterface::class));
+        $component->loadMore();
+
+        $this->assertCount(30, $component->getWeeklyStats());
     }
 
     public function testADayHasAMenuOfItsActivities(): void
@@ -179,6 +197,7 @@ final class WeeklyStatsTableTest extends KernelTestCase
 
     public function testLoadMoreIncreasesLimit(): void
     {
+        $this->stravaDataProvider->method('getStoredWeeklyStats')->willReturn($this->buildWeeklyStats(40));
         $component = new WeeklyStatsTable($this->stravaDataProvider, $this->createMock(LoggerInterface::class));
 
         $this->assertSame(20, $component->visibleWeeks);
@@ -212,14 +231,15 @@ final class WeeklyStatsTableTest extends KernelTestCase
 
         $this->assertStringContainsString('Updated with fresh Strava data', $rendered);
         $this->assertStringNotContainsString('is-danger', $rendered);
+        $this->assertStringNotContainsString('Your activity data has been reset', $rendered);
     }
 
-    public function testResetReloadsTheWholeHistory(): void
+    public function testResetReloadsTheLastMonths(): void
     {
         $this->stravaDataProvider
             ->expects($this->once())
             ->method('reset')
-            ->willReturn($this->buildWeeklyStats(52));
+            ->willReturn($this->buildWeeklyStats(17));
         $this->stravaDataProvider->expects($this->never())->method('refresh');
         $this->stravaDataProvider
             ->method('getStoredWeeklyStats')
@@ -229,7 +249,8 @@ final class WeeklyStatsTableTest extends KernelTestCase
             ->call('reset')
             ->render();
 
-        $this->assertStringContainsString('Reloaded all 52 weeks from Strava', $rendered);
+        $this->assertStringContainsString('Your activity data has been reset', $rendered);
+        $this->assertStringContainsString('fa-person-running', $rendered);
         $this->assertStringNotContainsString('is-danger', $rendered);
     }
 

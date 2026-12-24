@@ -19,7 +19,6 @@ use Symfony\UX\LiveComponent\DefaultActionTrait;
 use Throwable;
 
 use function count;
-use function sprintf;
 
 #[AsLiveComponent]
 class WeeklyStatsTable extends AbstractController
@@ -43,8 +42,11 @@ class WeeklyStatsTable extends AbstractController
 
     private bool $loaded = false;
 
-    /** Confirmation shown after a successful refresh or reset. */
+    /** Confirmation shown after a successful refresh. */
     private string|null $notice = null;
+
+    /** Reset succeeded: a notification says so. */
+    private bool $wasReset = false;
 
     /** Refresh or Reset failed (e.g. Strava is down): shown above the stored weeks, which stay. */
     private string|null $actionError = null;
@@ -55,10 +57,29 @@ class WeeklyStatsTable extends AbstractController
     ) {
     }
 
+    /**
+     * Shows LOAD_MORE_SIZE more weeks; past the stored weeks, loads the missing ones from Strava.
+     */
     #[LiveAction]
-    public function loadMore(): void
+    public function loadMore(): RedirectResponse|null
     {
         $this->visibleWeeks += self::LOAD_MORE_SIZE;
+
+        $missing = $this->visibleWeeks - count($this->getWeeklyStats());
+        if ($this->error !== null || $missing <= 0) {
+            return null;
+        }
+
+        try {
+            $this->stravaDataProvider->loadOlderWeeks($missing);
+        } catch (Throwable $e) {
+            return $this->handleStravaActionError($e);
+        }
+
+        // The re-render reads the stored weeks again, now with the loaded ones.
+        $this->loaded = false;
+
+        return null;
     }
 
     /**
@@ -80,20 +101,25 @@ class WeeklyStatsTable extends AbstractController
     }
 
     /**
-     * Deletes the stored weeks and reloads the whole history from Strava.
+     * Deletes the stored weeks and reloads the last months from Strava (older weeks load with "Load more").
      */
     #[LiveAction]
     public function reset(): RedirectResponse|null
     {
         try {
-            $weeks        = count($this->stravaDataProvider->reset());
-            $this->notice = sprintf('Reloaded all %d weeks from Strava', $weeks);
+            $this->stravaDataProvider->reset();
+            $this->wasReset = true;
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
         } catch (Throwable $e) {
             return $this->handleStravaActionError($e);
         }
 
         return null;
+    }
+
+    public function wasReset(): bool
+    {
+        return $this->wasReset;
     }
 
     public function getNotice(): string|null
@@ -109,14 +135,6 @@ class WeeklyStatsTable extends AbstractController
         $this->load();
 
         return $this->weeklyStatsCache ?? [];
-    }
-
-    /**
-     * True when fewer weeks are stored than requested (e.g. after "Load more" past the stored history).
-     */
-    public function hasMissingWeeks(): bool
-    {
-        return $this->error === null && count($this->getWeeklyStats()) < $this->visibleWeeks;
     }
 
     public function getActionError(): string|null

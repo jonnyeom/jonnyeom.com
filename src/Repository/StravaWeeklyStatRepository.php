@@ -126,6 +126,20 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
         );
     }
 
+    public function findOldestForAthlete(int $athleteId): StravaWeeklyStat|null
+    {
+        $result = $this->createQueryBuilder('s')
+            ->andWhere('s.athleteId = :athleteId')
+            ->setParameter('athleteId', $athleteId)
+            ->orderBy('s.weekStart', 'ASC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult();
+        assert($result === null || $result instanceof StravaWeeklyStat);
+
+        return $result;
+    }
+
     private function createWithDays(): QueryBuilder
     {
         return $this->createQueryBuilder('s')
