@@ -4,6 +4,21 @@ import { waitFor } from '@testing-library/dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StravaRefreshController from './strava_refresh_controller.js';
 
+// The WeeklyStatsTable live component, as rendered with the given notice.
+const component = (notice) => `
+    <div data-controller="live" data-live-name-value="WeeklyStatsTable" data-live-url-value="/_components/WeeklyStatsTable"
+         data-live-props-value='{"@checksum":"x"}'>
+        <span class="strava-notice">${notice}</span>
+        <button data-action="live#action" data-live-action-param="refresh"
+                data-loading="action(refresh)|addClass(is-loading)" class="button">Refresh</button>
+        <button data-action="strava-refresh#reset live#action" data-live-action-param="reset"
+                data-loading="action(reset)|addClass(is-loading)" class="button">Reset</button>
+    </div>`;
+const rendered = (notice) => new Response(component(notice), {
+    headers: { 'Content-Type': 'application/vnd.live-component+html' },
+});
+const button = (action) => document.querySelector(`[data-live-action-param="${action}"]`);
+
 describe('strava-refresh', () => {
     let application;
 
@@ -29,18 +44,6 @@ describe('strava-refresh', () => {
     });
 
     it('Reset clicked during the page-open refresh spins at once, then runs once the refresh is done', async () => {
-        const component = (notice) => `
-            <div data-controller="live" data-live-name-value="WeeklyStatsTable" data-live-url-value="/_components/WeeklyStatsTable"
-                 data-live-props-value='{"@checksum":"x"}'>
-                <span class="strava-notice">${notice}</span>
-                <button data-action="live#action" data-live-action-param="refresh"
-                        data-loading="action(refresh)|addClass(is-loading)" class="button">Refresh</button>
-                <button data-action="strava-refresh#reset live#action" data-live-action-param="reset"
-                        data-loading="action(reset)|addClass(is-loading)" class="button">Reset</button>
-            </div>`;
-        const rendered = (notice) => new Response(component(notice), {
-            headers: { 'Content-Type': 'application/vnd.live-component+html' },
-        });
         let answerRefresh;
         let answerReset;
         const fetch = vi.spyOn(window, 'fetch')
@@ -53,7 +56,6 @@ describe('strava-refresh', () => {
         application.register('strava-refresh', StravaRefreshController);
 
         const wrapper = document.querySelector('[data-controller="strava-refresh"]');
-        const button = (action) => document.querySelector(`[data-live-action-param="${action}"]`);
         await waitFor(() => expect(button('refresh')).toHaveClass('is-loading'));
 
         button('reset').click();
