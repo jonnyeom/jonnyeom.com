@@ -19,6 +19,26 @@ class StravaWeeklyPlanRepository extends ServiceEntityRepository
         parent::__construct($registry, StravaWeeklyPlan::class);
     }
 
+    /** The plan of an ISO week, with its days, like StravaWeeklyStatRepository::findOneByAthleteAndIsoWeek(). */
+    public function findOneByAthleteAndIsoWeek(int $athleteId, int $year, int $weekNumber): StravaWeeklyPlan|null
+    {
+        $plan = $this->createQueryBuilder('p')
+            ->addSelect('d', 'a')
+            ->leftJoin('p.dayPlans', 'd')
+            ->leftJoin('d.activities', 'a')
+            ->andWhere('p.athleteId = :athleteId')
+            ->andWhere('p.year = :year')
+            ->andWhere('p.weekNumber = :weekNumber')
+            ->setParameter('athleteId', $athleteId)
+            ->setParameter('year', $year)
+            ->setParameter('weekNumber', $weekNumber)
+            ->getQuery()
+            ->getOneOrNullResult();
+        assert($plan instanceof StravaWeeklyPlan || $plan === null);
+
+        return $plan;
+    }
+
     /** The plan of the week, with its days. */
     public function findOneByAthleteAndWeek(int $athleteId, DateTimeImmutable $weekStart): StravaWeeklyPlan|null
     {

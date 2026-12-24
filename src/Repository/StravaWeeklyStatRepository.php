@@ -8,14 +8,40 @@ use App\Entity\StravaWeeklyStat;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\ORM\QueryBuilder;
+use Doctrine\ORM\Tools\Pagination\Paginator;
 use Doctrine\Persistence\ManagerRegistry;
 
-/** @extends ServiceEntityRepository<StravaWeeklyStat> */
+use function assert;
+use function iterator_to_array;
+
+/**
+ * The finders load the weeks with their days and activities (no query per week).
+ *
+ * @extends ServiceEntityRepository<StravaWeeklyStat>
+ */
 class StravaWeeklyStatRepository extends ServiceEntityRepository
 {
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, StravaWeeklyStat::class);
+    }
+
+    /** The stat of an ISO week, like StravaWeeklyPlanRepository::findOneByAthleteAndIsoWeek(). */
+    public function findOneByAthleteAndIsoWeek(int $athleteId, int $year, int $weekNumber): StravaWeeklyStat|null
+    {
+        $stat = $this->createWithDays()
+            ->andWhere('s.athleteId = :athleteId')
+            ->andWhere('s.year = :year')
+            ->andWhere('s.weekNumber = :weekNumber')
+            ->setParameter('athleteId', $athleteId)
+            ->setParameter('year', $year)
+            ->setParameter('weekNumber', $weekNumber)
+            ->getQuery()
+            ->getOneOrNullResult();
+        assert($stat instanceof StravaWeeklyStat || $stat === null);
+
+        return $stat;
     }
 
     /**
@@ -30,7 +56,7 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
         }
 
         /** @var StravaWeeklyStat[] $results */
-        $results = $this->createQueryBuilder('s')
+        $results = $this->createWithDays()
             ->andWhere('s.athleteId = :athleteId')
             ->andWhere('s.weekStart IN (:weekStarts)')
             ->setParameter('athleteId', $athleteId)
@@ -53,18 +79,15 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
      */
     public function findBeforeWeek(int $athleteId, DateTimeImmutable $weekStart, int $limit): array
     {
-        /** @var StravaWeeklyStat[] $results */
-        $results = $this->createQueryBuilder('s')
-            ->andWhere('s.athleteId = :athleteId')
-            ->andWhere('s.weekStart < :weekStart')
-            ->setParameter('athleteId', $athleteId)
-            ->setParameter('weekStart', $weekStart->format('Y-m-d'))
-            ->orderBy('s.weekStart', 'DESC')
-            ->setMaxResults($limit)
-            ->getQuery()
-            ->getResult();
-
-        return $results;
+        return $this->limited(
+            $this->createWithDays()
+                ->andWhere('s.athleteId = :athleteId')
+                ->andWhere('s.weekStart < :weekStart')
+                ->setParameter('athleteId', $athleteId)
+                ->setParameter('weekStart', $weekStart->format('Y-m-d'))
+                ->orderBy('s.weekStart', 'DESC'),
+            $limit,
+        );
     }
 
     public function deleteForAthlete(int $athleteId): void
@@ -81,7 +104,7 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
     public function findAllForAthlete(int $athleteId): array
     {
         /** @var StravaWeeklyStat[] $results */
-        $results = $this->createQueryBuilder('s')
+        $results = $this->createWithDays()
             ->andWhere('s.athleteId = :athleteId')
             ->setParameter('athleteId', $athleteId)
             ->orderBy('s.weekStart', 'ASC')
@@ -94,15 +117,34 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
     /** @return StravaWeeklyStat[] newest first */
     public function findLatestForAthlete(int $athleteId, int $limit): array
     {
-        /** @var StravaWeeklyStat[] $results */
-        $results = $this->createQueryBuilder('s')
-            ->andWhere('s.athleteId = :athleteId')
-            ->setParameter('athleteId', $athleteId)
-            ->orderBy('s.weekStart', 'DESC')
-            ->setMaxResults($limit)
-            ->getQuery()
-            ->getResult();
+        return $this->limited(
+            $this->createWithDays()
+                ->andWhere('s.athleteId = :athleteId')
+                ->setParameter('athleteId', $athleteId)
+                ->orderBy('s.weekStart', 'DESC'),
+            $limit,
+        );
+    }
 
-        return $results;
+    private function createWithDays(): QueryBuilder
+    {
+        return $this->createQueryBuilder('s')
+            ->addSelect('d', 'a')
+            ->leftJoin('s.dayStats', 'd')
+            ->leftJoin('d.activities', 'a');
+    }
+
+    /**
+     * The first $limit weeks of the query. A plain setMaxResults() would limit the joined rows (one per
+     * activity), not the weeks: the Paginator limits the weeks.
+     *
+     * @return list<StravaWeeklyStat>
+     */
+    private function limited(QueryBuilder $query, int $limit): array
+    {
+        /** @var Paginator<StravaWeeklyStat> $weeks */
+        $weeks = new Paginator($query->setMaxResults($limit)->getQuery(), fetchJoinCollection: true);
+
+        return iterator_to_array($weeks, false);
     }
 }
