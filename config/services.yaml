@@ -35,3 +35,7 @@ services:
         arguments:
             # The Strava athletes allowed to connect, comma separated. Empty = nobody can connect.
             $allowedAthleteIds: '%env(STRAVA_ATHLETE_IDS)%'
+
+when@test:
+    services:
+        App\Tests\Mcp\FakeAuthorizationServer: ~

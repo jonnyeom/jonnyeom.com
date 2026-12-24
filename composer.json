@@ -29,6 +29,7 @@
         "nelmio/cors-bundle": "^2.6.1",
         "pentatrion/vite-bundle": "^8.2.4",
         "phpdocumentor/reflection-docblock": "^5.6.7",
+        "psr/simple-cache": "^3.0",
         "rami/seo-bundle": "^1.2",
         "spatie/commonmark-highlighter": "^3.0.0",
         "spatie/yaml-front-matter": "^2.1.1",
@@ -40,7 +41,9 @@
         "symfony/flex": "^2.11.0",
         "symfony/form": "^8.2",
         "symfony/framework-bundle": "^8.2",
+        "symfony/http-client": "^8.2",
         "symfony/intl": "^8.2",
+        "symfony/mcp-bundle": "^0.15",
         "symfony/monolog-bundle": "^4.1",
         "symfony/process": "^8.2",
         "symfony/property-access": "^8.2",
@@ -56,7 +59,8 @@
         "symfony/ux-react": "^2.36.0",
         "symfony/validator": "^8.2",
         "symfony/web-link": "^8.2",
-        "symfony/yaml": "^8.2"
+        "symfony/yaml": "^8.2",
+        "web-token/jwt-library": "^4.3"
     },
     "require-dev": {
         "doctrine/coding-standard": "^14.0.0",

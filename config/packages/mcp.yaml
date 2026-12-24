@@ -1,0 +1,15 @@
+mcp:
+    servers:
+        default:
+            name: 'jonnyeom.com'
+            instructions: >-
+                Reads the athlete's training plan by ISO year, ISO week number and day (Mon..Sun).
+                Planned distances are miles of the sport itself (e.g. 20 miles of biking).
+            # Only the app's own tools.
+            registry: 'App\Mcp\'
+
+            http:
+                # Behind the "mcp" firewall (config/packages/security.yaml): OAuth via Auth0.
+                path: /mcp
+                # DNS rebinding protection: the hostnames the server answers on (MCP_ALLOWED_HOSTS).
+                allowed_hosts: '%env(csv:MCP_ALLOWED_HOSTS)%'

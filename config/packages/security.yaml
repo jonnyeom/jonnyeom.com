@@ -7,12 +7,39 @@ security:
     # https://symfony.com/doc/current/security.html#loading-the-user-the-user-provider
     providers:
         users_in_memory: { memory: null }
+        mcp_athletes:
+            id: App\Security\McpAthleteProvider
 
     firewalls:
         dev:
             # Ensure dev tools and static assets are always allowed
             pattern: ^/(_profiler(/|$)|(_wdt|assets|build)/)
             security: false
+        # The MCP server (config/packages/mcp.yaml): an OAuth 2.1 resource server. Auth0 is the
+        # authorization server (login, client registration, tokens); this firewall only checks its
+        # access tokens and serves the RFC 9728 metadata MCP clients discover it from, at
+        # /.well-known/oauth-protected-resource/mcp.
+        mcp:
+            pattern: ^/mcp
+            stateless: true
+            provider: mcp_athletes
+            access_token:
+                token_handler:
+                    oidc:
+                        discovery:
+                            base_uri: '%env(AUTH0_ISSUER)%'
+                        # Only Auth0's tokens (RS256 by default).
+                        issuers: ['%env(AUTH0_ISSUER)%']
+                        # RFC 9068 access tokens only ("typ": "at+jwt"), not ID tokens: in Auth0, the API's
+                        # access token profile must be "RFC 9068".
+                        enforce_at_jwt_type: true
+                        # The audience defaults to the resource below: tokens for other APIs are refused.
+                # The authorization server it names defaults to the issuer above.
+                resource_metadata:
+                    # Read when the container is built (also the audience): a change needs a new image or cache:clear.
+                    resource: '%env(MCP_RESOURCE_URL)%'
+                    scopes_supported: ['plan:read']
+                    resource_name: 'jonnyeom.com training plan'
         main:
             lazy: true
             provider: users_in_memory
@@ -26,5 +53,7 @@ security:
 
     # Note: Only the *first* matching rule is applied
     access_control:
+        # Reading the plan needs the plan:read scope; without it, a 403 insufficient_scope challenge.
+        - { path: ^/mcp, roles: 'OAUTH2_SCOPE(plan:read)' }
         # - { path: ^/admin, roles: ROLE_ADMIN }
         # - { path: ^/profile, roles: ROLE_USER }
