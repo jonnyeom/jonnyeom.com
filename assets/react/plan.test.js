@@ -9,7 +9,6 @@ import {
     chartView,
     chartWeeks,
     weeksBetween,
-    weekAverages,
     hasPlan,
     normalizeWeek,
     relativeMiles,
@@ -50,6 +49,11 @@ describe('hasPlan', () => {
         expect(hasPlan({ days: { Tue: { Run: 3 } } })).toBe(true);
         expect(hasPlan({ days: {} })).toBe(false);
         expect(hasPlan({ days: { Tue: { Run: 0 } } })).toBe(false);
+    });
+
+    it('is true when a day has notes or a name only', () => {
+        expect(hasPlan({ days: {}, dayNotes: { Wed: 'Easy' } })).toBe(true);
+        expect(hasPlan({ days: {}, dayNames: { Wed: 'FTP Ride 1hr & Legs' } })).toBe(true);
     });
 });
 
@@ -119,86 +123,38 @@ describe('cellsBetween', () => {
 
 const run = (miles) => ({ Mon: { Run: miles } });
 
-// 49 weeks from 2026-06-22, as the API returns them; `plans` and `actuals` (miles) by week.
-const loaded = (plans = {}, actuals = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
-    .map((weekStart) => ({
-        weekStart,
-        days: plans[weekStart] ?? {},
-        actual: weekStart in actuals ? { totalMiles: actuals[weekStart], fiveWeekAverage: 0 } : null,
-    }));
+// 49 weeks from 2026-06-22, as the API returns them; `plans` by week.
+const loaded = (plans = {}) => Array.from({ length: 49 }, (_, i) => addWeeks('2026-06-22', i))
+    .map((weekStart) => ({ weekStart, days: plans[weekStart] ?? {}, actual: null, plannedAverage: null }));
 
 const byStart = (weeks) => Object.fromEntries(weeks.map((week) => [week.weekStart, week]));
 
 describe('chartWeeks', () => {
-    const CURRENT = '2026-11-23';
+    it('shows every week loaded, oldest first, also those without data', () => {
+        const weeks = chartWeeks(loaded(), []).map((week) => week.weekStart);
 
-    it('shows every week from shownFrom, oldest first, also those without data', () => {
-        const weeks = chartWeeks(loaded(), [], CURRENT, '2026-06-29').map((week) => week.weekStart);
-
-        // The 49 weeks loaded, but the first.
-        expect(weeks).toHaveLength(48);
-        expect(weeks[0]).toBe('2026-06-29');
+        expect(weeks).toHaveLength(49);
+        expect(weeks[0]).toBe('2026-06-22');
         expect(weeks.at(-1)).toBe('2027-05-24');
     });
 
-    it('counts the weeks before shownFrom in the averages', () => {
-        const weeks = byStart(chartWeeks(loaded({ '2026-07-20': run(5) }, { '2026-06-22': 10 }), [], CURRENT, '2026-07-20'));
-
-        expect(weeks['2026-06-22']).toBeUndefined();
-        expect(weeks['2026-07-20'].plannedAverage).toBe(3); // (10 + 0 + 0 + 0 + 5) / 5
-    });
-
-    it('averages the plan of the week and the actual miles of the 4 done before it', () => {
-        const weeks = byStart(chartWeeks(loaded({
-            '2026-06-22': run(99), // Done: its actual miles count, not its plan.
-            '2026-07-20': run(5),
-            '2026-11-16': run(6),
-        }, {
-            '2026-06-22': 10, // Before the chart: only counts for the average.
-            '2026-11-02': 4,
-            '2026-11-16': 50, // The week itself: its plan counts.
-        }), [], CURRENT));
-
-        expect(weeks['2026-07-20'].plannedAverage).toBe(3); // (10 + 0 + 0 + 0 + 5) / 5
-        expect(weeks['2026-11-16'].plannedAverage).toBe(2); // (0 + 0 + 4 + 0 + 6) / 5
-    });
-
-    it('counts the plans of the current and later weeks', () => {
-        const weeks = byStart(chartWeeks(loaded({
-            '2026-11-16': run(99),
-            [CURRENT]: run(8),
-            '2026-11-30': run(10),
-        }, { '2026-11-09': 2, '2026-11-16': 6, [CURRENT]: 3 }), [], CURRENT));
-
-        expect(weeks['2026-11-30'].plannedAverage).toBe(5.2); // (0 + 2 + 6 + 8 planned + 10) / 5
-    });
-
-    it('has no planned average for a week without plan', () => {
-        const weeks = byStart(chartWeeks(loaded({ '2026-11-16': run(6) }), [], CURRENT));
-
-        expect(weeks['2026-11-23'].plannedAverage).toBeNull();
-    });
-
-    it('has no planned average without the 5 weeks', () => {
-        // E.g. the weeks of the chart could not be loaded, only the table's.
-        const table = [
-            { weekStart: '2026-11-09', days: run(4) },
-            { weekStart: '2026-11-16', days: run(6) },
-        ];
-
-        expect(chartWeeks([], table, CURRENT).map((week) => week.plannedAverage)).toEqual([null, null]);
-    });
-
-    it('uses the latest weeks over the loaded ones', () => {
-        const weeks = byStart(chartWeeks(loaded({ '2026-11-16': run(6) }), [{ weekStart: '2026-11-16', days: run(16) }], CURRENT));
+    it('uses the latest weeks over the loaded ones, with their planned average', () => {
+        const weeks = byStart(chartWeeks(
+            loaded({ '2026-11-16': run(6) }),
+            [{ weekStart: '2026-11-16', days: run(16), plannedAverage: 3.2 }],
+        ));
 
         expect(weeks['2026-11-16'].days).toEqual(run(16));
         expect(weeks['2026-11-16'].plannedAverage).toBe(3.2);
     });
 
-    it('takes in the latest weeks after the loaded ones', () => {
-        const weeks = chartWeeks(loaded(), [{ weekStart: '2027-05-31', days: run(3) }], CURRENT, '2026-06-22');
+    it('takes in the latest weeks before and after the loaded ones', () => {
+        const weeks = chartWeeks(loaded(), [
+            { weekStart: '2027-05-31', days: run(3) },
+            { weekStart: '2026-06-15', days: run(2) },
+        ]);
 
+        expect(weeks[0].weekStart).toBe('2026-06-15');
         expect(weeks.at(-1).weekStart).toBe('2027-05-31');
     });
 });
@@ -263,18 +219,6 @@ describe('chartView', () => {
         expect(chartView(weeks, '2026-01-12', 25)).toEqual({ min: 0, max: 24 });
         expect(chartView(weeks.slice(0, 50), '2026-11-23', 25)).toEqual({ min: 25, max: 49 });
         expect(chartView(weeks.slice(0, 10), '2026-01-12', 25)).toEqual({ min: 0, max: 9 });
-    });
-});
-
-describe('weekAverages', () => {
-    it('has the actual average of the stats, null without stats', () => {
-        const averages = weekAverages([
-            { weekStart: '2026-11-16', days: {}, actual: { totalMiles: 6, fiveWeekAverage: 4.2 } },
-            { weekStart: '2026-11-23', days: {}, actual: null },
-        ], '2026-11-23');
-
-        expect(averages.get('2026-11-16').actualAverage).toBe(4.2);
-        expect(averages.get('2026-11-23').actualAverage).toBeNull();
     });
 });
 

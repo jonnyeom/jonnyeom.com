@@ -27,8 +27,8 @@ use function sprintf;
 use function trim;
 
 /**
- * What is planned on one day of a StravaWeeklyPlan: its activities (StravaPlannedActivity) and notes
- * (e.g. the workout). Only days with activities or notes have a row.
+ * What is planned on one day of a StravaWeeklyPlan: its name (e.g. "FTP Ride 1hr & Legs"), activities
+ * (StravaPlannedActivity) and notes (e.g. the workout). Only days with any of them have a row.
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'strava_day_plan')]
@@ -39,6 +39,8 @@ class StravaDayPlan
     public const float MAX_MILES = 300.0;
 
     public const int MAX_NOTES_LENGTH = 500;
+
+    public const int MAX_NAME_LENGTH = 100;
 
     #[ORM\Id]
     #[ORM\GeneratedValue]
@@ -52,6 +54,9 @@ class StravaDayPlan
     #[ORM\Column(type: Types::TEXT, nullable: true)]
     private string|null $notes = null;
 
+    #[ORM\Column(length: self::MAX_NAME_LENGTH, nullable: true)]
+    private string|null $name = null;
+
     public function __construct(
         #[ORM\ManyToOne(inversedBy: 'dayPlans')]
         #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
@@ -64,12 +69,13 @@ class StravaDayPlan
     }
 
     /**
-     * Replaces the activities (one per sport with miles) and the notes.
+     * Replaces the activities (one per sport with miles), the notes and the name.
      *
      * @param array<string, float> $sports miles by sport type, already normalized (normalizeSports())
      * @param string|null          $notes  already normalized (normalizeNotes())
+     * @param string|null          $name   already normalized (normalizeName())
      */
-    public function update(array $sports, string|null $notes): void
+    public function update(array $sports, string|null $notes, string|null $name = null): void
     {
         foreach (SportType::cases() as $sport) {
             $miles = $sports[$sport->value] ?? 0.0;
@@ -96,6 +102,7 @@ class StravaDayPlan
         }
 
         $this->notes = $notes;
+        $this->name  = $name;
     }
 
     public function getId(): int|null
@@ -145,6 +152,32 @@ class StravaDayPlan
     public function getNotes(): string|null
     {
         return $this->notes;
+    }
+
+    public function getName(): string|null
+    {
+        return $this->name;
+    }
+
+    /**
+     * @return string|null trimmed, null when empty
+     *
+     * @throws InvalidPlan
+     */
+    public static function normalizeName(mixed $name, string $day): string|null
+    {
+        if ($name !== null && ! is_string($name)) {
+            throw new InvalidPlan(sprintf('The name of %s must be a string.', $day));
+        }
+
+        $name = trim($name ?? '');
+        if (mb_strlen($name) > self::MAX_NAME_LENGTH) {
+            throw new InvalidPlan(
+                sprintf('The name of %s must be at most %d characters.', $day, self::MAX_NAME_LENGTH),
+            );
+        }
+
+        return $name === '' ? null : $name;
     }
 
     /**

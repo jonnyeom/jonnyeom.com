@@ -112,9 +112,9 @@ class StravaPlanApiController extends AbstractController
      * PUT /api/strava/plans/{weekStart}: creates or replaces the plan of the week.
      *
      * Body: {"days": {"Mon": {"Run": 5, "Bike": 20}, "Wed": {"Swim": 1}}, "notes": "Easy week",
-     * "dayNotes": {"Wed": "Easy pace"}}
-     * Distances are miles of the sport itself; omitted days and sports are 0. An empty plan
-     * removes the week's plan.
+     * "dayNotes": {"Wed": "Easy pace"}, "name": "FTP build phase 1 week 4", "dayNames": {"Wed": "FTP Ride"}}
+     * Distances are miles of the sport itself; omitted days and sports are 0, omitted notes and names
+     * none. An empty plan removes the week's plan.
      */
     #[Route('/{weekStart}', name: 'update', methods: ['PUT'])]
     public function update(string $weekStart, Request $request): JsonResponse
@@ -132,12 +132,31 @@ class StravaPlanApiController extends AbstractController
         $days     = $payload['days'] ?? [];
         $notes    = $payload['notes'] ?? null;
         $dayNotes = $payload['dayNotes'] ?? [];
-        if (! is_array($days) || ($notes !== null && ! is_string($notes)) || ! is_array($dayNotes)) {
-            return $this->error('"days" and "dayNotes" must be objects and "notes" a string.', Response::HTTP_UNPROCESSABLE_ENTITY);
+        $name     = $payload['name'] ?? null;
+        $dayNames = $payload['dayNames'] ?? [];
+        if (
+            ! is_array($days)
+            || ($notes !== null && ! is_string($notes))
+            || ! is_array($dayNotes)
+            || ($name !== null && ! is_string($name))
+            || ! is_array($dayNames)
+        ) {
+            return $this->error(
+                '"days", "dayNotes" and "dayNames" must be objects, "notes" and "name" strings.',
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+            );
         }
 
         try {
-            return $this->json($this->planManager->save($athleteId, WeeklyPlanManager::parseWeekStart($weekStart), $days, $notes, $dayNotes));
+            return $this->json($this->planManager->save(
+                $athleteId,
+                WeeklyPlanManager::parseWeekStart($weekStart),
+                $days,
+                $notes,
+                $dayNotes,
+                $name,
+                $dayNames,
+            ));
         } catch (InvalidPlan $e) {
             return $this->error($e->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
         }

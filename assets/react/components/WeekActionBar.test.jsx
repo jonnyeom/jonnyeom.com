@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import WeekActionBar from './WeekActionBar.jsx';
@@ -10,7 +10,7 @@ const renderBar = (props) => {
         onCopy: vi.fn(),
         onPaste: vi.fn(),
         onClear: vi.fn(),
-        onSaveNotes: vi.fn(),
+        onEditNotes: vi.fn(),
         onClose: vi.fn(),
     };
     render(<WeekActionBar selection={[]} copied={null} compact={false} {...handlers} {...props} />);
@@ -42,9 +42,8 @@ describe('WeekActionBar', () => {
         const { onPaste } = renderBar({ selection: [...targets, week('2026-11-16')], copied });
 
         expect(screen.getByText('3 weeks selected')).toBeInTheDocument();
-        // Copy and Notes only act on a single week.
+        // Copy only acts on a single week.
         expect(screen.queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Notes' })).not.toBeInTheDocument();
 
         fireEvent.click(button('Paste'));
         expect(onPaste).toHaveBeenCalledWith(targets);
@@ -63,50 +62,33 @@ describe('WeekActionBar', () => {
         expect(onClear).toHaveBeenCalledWith([planned]);
     });
 
-    it('edits the notes of the week', () => {
-        const selected = week('2026-11-23', { Mon: { Run: 5 } }, 'Easy');
-        const { onSaveNotes } = renderBar({ selection: [selected] });
+    it('titles a week with its name, which opens its name and notes', () => {
+        const selected = { ...week('2026-11-23'), name: 'FTP build phase 1 week 4' };
+        const { onEditNotes } = renderBar({ selection: [selected] });
 
-        fireEvent.click(button('Notes'));
-        const notes = screen.getByPlaceholderText(/Notes/);
-        expect(notes).toHaveValue('Easy');
-        fireEvent.change(notes, { target: { value: 'Long run Saturday' } });
-        fireEvent.click(button('Save notes'));
-
-        expect(onSaveNotes).toHaveBeenCalledWith(selected, 'Long run Saturday');
-        expect(screen.queryByPlaceholderText(/Notes/)).not.toBeInTheDocument();
+        expect(screen.queryByText('Week of 11.23')).not.toBeInTheDocument();
+        fireEvent.click(button('FTP build phase 1 week 4'));
+        expect(onEditNotes).toHaveBeenCalledWith(selected);
     });
 
-    it('opens with the current notes, not a discarded draft', () => {
-        const props = { copied: null, compact: false, onSaveNotes: () => {} };
-        const { rerender } = render(<WeekActionBar {...props} selection={[week('2026-11-23', {}, 'Easy')]} />);
+    it('opens the notes of the week on phones only', () => {
+        const selected = week('2026-11-23', { Mon: { Run: 5 } }, 'Easy');
+        const { onEditNotes } = renderBar({ selection: [selected], compact: true });
+        fireEvent.click(button('Notes'));
+        expect(onEditNotes).toHaveBeenCalledWith(selected);
+        cleanup();
 
-        fireEvent.click(button('Notes'));
-        fireEvent.change(screen.getByPlaceholderText(/Notes/), { target: { value: 'Discarded' } });
-        fireEvent.click(button('Cancel'));
-        fireEvent.click(button('Notes'));
-        expect(screen.getByPlaceholderText(/Notes/)).toHaveValue('Easy');
-
-        // Changed meanwhile, e.g. by an import.
-        fireEvent.click(button('Cancel'));
-        rerender(<WeekActionBar {...props} selection={[week('2026-11-23', {}, 'From CSV')]} />);
-        fireEvent.click(button('Notes'));
-        expect(screen.getByPlaceholderText(/Notes/)).toHaveValue('From CSV');
+        // On computers the Notes column opens them.
+        renderBar({ selection: [selected] });
+        expect(screen.queryByRole('button', { name: 'Notes' })).not.toBeInTheDocument();
     });
 
     it('names the icon-only buttons on phones', () => {
         renderBar({ selection: [week('2026-11-23')], compact: true });
-        expect(screen.getAllByRole('button').map((element) => element.getAttribute('aria-label')))
+        // The title, a button too, is named by its text.
+        expect(screen.getAllByRole('button').slice(1).map((element) => element.getAttribute('aria-label')))
             .toEqual(['Copy', 'Paste', 'Clear', 'Notes', 'Unselect the weeks']);
         expect(button('Clear')).toHaveTextContent('');
-    });
-
-    it("doesn't save unchanged notes", () => {
-        const { onSaveNotes } = renderBar({ selection: [week('2026-11-23', { Mon: { Run: 5 } }, 'Easy')] });
-
-        fireEvent.click(button('Notes'));
-        fireEvent.click(button('Save notes'));
-        expect(onSaveNotes).not.toHaveBeenCalled();
     });
 
     it('unselects the weeks', () => {

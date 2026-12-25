@@ -8,8 +8,8 @@ import StravaChart from './StravaChart.jsx';
 vi.mock('../components/PlanChart.jsx', () => ({ default: vi.fn(() => null) }));
 
 const API = '/api/strava/plans';
-// 10 weeks before 2026-11-23 to 15 after, and the 4 before those for the averages.
-const FIRST = `${API}?from=2026-08-17&weeks=30`;
+// 10 weeks before 2026-11-23 to 15 after.
+const FIRST = `${API}?from=2026-09-14&weeks=26`;
 
 const json = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
 const weeks = (...starts) => ({ weeks: starts.map((weekStart) => ({ weekStart, days: [], actual: { totalMiles: 5, fiveWeekAverage: 5 } })) });
@@ -33,19 +33,12 @@ describe('StravaChart', () => {
         expect(fetchMock).toHaveBeenCalledWith(FIRST, expect.anything());
     });
 
-    it('hides the 4 weeks loaded before the first one shown (only for the averages)', async () => {
-        vi.stubGlobal('fetch', vi.fn(() => json(weeks('2026-09-07', '2026-09-14', '2026-09-21'))));
-        render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
-
-        await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
-    });
-
     it('loads 30 weeks more before or after when the chart reaches its first or last weeks', async () => {
         const fetchMock = vi.fn((url) => {
             if (url === FIRST) {
                 return json(weeks('2026-09-14', '2026-09-21'));
             }
-            return url.includes('from=2026-01-19')
+            return url.includes('from=2026-02-16')
                 ? json(weeks('2026-02-16', '2026-02-23'))
                 : json(weeks('2026-09-28'));
         });
@@ -53,12 +46,12 @@ describe('StravaChart', () => {
         render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-09-14', '2026-09-21']));
 
-        // 25 weeks in view: 30 more (and the 4 before them, for the averages).
+        // 25 weeks in view: 30 more.
         act(() => PlanChart.mock.lastCall[0].onNearStart(25));
         // Once at a time.
         act(() => PlanChart.mock.lastCall[0].onNearStart(25));
         await waitFor(() => expect(chartWeeks()).toEqual(['2026-02-16', '2026-02-23', '2026-09-14', '2026-09-21']));
-        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-01-19&weeks=30`, expect.anything());
+        expect(fetchMock).toHaveBeenCalledWith(`${API}?from=2026-02-16&weeks=30`, expect.anything());
         expect(fetchMock).toHaveBeenCalledTimes(2);
 
         act(() => PlanChart.mock.lastCall[0].onNearEnd(25));
@@ -108,7 +101,7 @@ describe('StravaChart', () => {
             : json(weeks('2026-08-24'))));
         vi.stubGlobal('fetch', fetchMock);
         render(<StravaChart apiUrl={API} currentWeek="2026-11-23" />);
-        await waitFor(() => expect(chartWeeks()).toEqual(['2026-11-23']));
+        await waitFor(() => expect(chartWeeks()).toEqual(['2026-08-17', '2026-11-23']));
         act(() => PlanChart.mock.lastCall[0].onNearEnd());
         await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
 

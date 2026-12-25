@@ -105,18 +105,49 @@ final class StravaPlanApiControllerTest extends WebTestCase
         $this->planManager
             ->expects($this->once())
             ->method('save')
-            ->with(12345, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]], 'Build week', ['Sat' => 'Long ride'])
-            ->willReturn(['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 5.0]], 'notes' => 'Build week', 'dayNotes' => ['Sat' => 'Long ride'], 'actual' => null]);
+            ->with(
+                12345,
+                new DateTimeImmutable('2026-11-23'),
+                ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]],
+                'Build week',
+                ['Sat' => 'Long ride'],
+                'FTP build phase 1 week 4',
+                ['Sat' => 'Endurance ride'],
+            )
+            ->willReturn([
+                'weekStart' => '2026-11-23',
+                'days' => ['Mon' => ['Run' => 5.0]],
+                'notes' => 'Build week',
+                'dayNotes' => ['Sat' => 'Long ride'],
+                'name' => 'FTP build phase 1 week 4',
+                'dayNames' => ['Sat' => 'Endurance ride'],
+                'actual' => null,
+                'plannedAverage' => 2.0,
+            ]);
 
         $this->putJson('/api/strava/plans/2026-11-23', [
             'days' => ['Mon' => ['Run' => 5], 'Sat' => ['Bike' => 30]],
             'notes' => 'Build week',
             'dayNotes' => ['Sat' => 'Long ride'],
+            'name' => 'FTP build phase 1 week 4',
+            'dayNames' => ['Sat' => 'Endurance ride'],
         ]);
 
         self::assertResponseIsSuccessful();
         self::assertSame('Build week', $this->responseJson()['notes']);
         self::assertSame(['Sat' => 'Long ride'], $this->responseJson()['dayNotes']);
+        self::assertSame('FTP build phase 1 week 4', $this->responseJson()['name']);
+        self::assertSame(['Sat' => 'Endurance ride'], $this->responseJson()['dayNames']);
+    }
+
+    public function testUpdateRejectsANameThatIsNotAString(): void
+    {
+        $this->connect();
+        $this->planManager->expects($this->never())->method('save');
+
+        $this->putJson('/api/strava/plans/2026-11-23', ['days' => [], 'name' => ['Build']]);
+
+        self::assertResponseStatusCodeSame(422);
     }
 
     public function testUpdateOnlyAcceptsJson(): void

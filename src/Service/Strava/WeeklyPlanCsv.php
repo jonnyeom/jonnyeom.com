@@ -34,7 +34,12 @@ use function trim;
  * planned activities: no Strava actuals or other computed values. Import ignores unknown columns, but
  * needs all of these: a row replaces its week's plan, so a missing column would silently clear data.
  *
- * @phpstan-import-type WeekPlanView from WeeklyPlanManager
+ * @phpstan-type CsvWeek array{
+ *     weekStart: string,
+ *     days: array<string, array<string, float>>,
+ *     notes: string|null,
+ *     dayNotes: array<string, string>,
+ * }
  * @phpstan-type ImportedPlan array{days: array<string, array<string, float>>, notes: string|null, dayNotes: array<string, string>}
  */
 class WeeklyPlanCsv
@@ -42,7 +47,7 @@ class WeeklyPlanCsv
     private const string WEEK  = 'Week';
     private const string NOTES = 'Notes';
 
-    /** @param list<WeekPlanView> $weeks */
+    /** @param list<CsvWeek> $weeks the weeks of WeeklyPlanManager::getWeeks(), or the same fields */
     public function export(array $weeks): string
     {
         $stream = fopen('php://temp', 'r+');
