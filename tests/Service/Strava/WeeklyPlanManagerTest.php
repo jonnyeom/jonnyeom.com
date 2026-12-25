@@ -6,6 +6,7 @@ namespace App\Tests\Service\Strava;
 
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\WeeklyStat;
 use App\Repository\StravaWeeklyPlanRepository;
 use App\Service\Strava\WeeklyPlanCsv;
 use App\Service\Strava\WeeklyPlanManager;
@@ -15,6 +16,8 @@ use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 use function array_column;
+use function array_map;
+use function str_repeat;
 use function str_replace;
 
 /** Integration tests against a real database (Postgres in CI, see .github/workflows/ci.yml). */
@@ -65,7 +68,19 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->entityManager->clear();
 
         self::assertSame(
-            [['weekStart' => '2026-11-23', 'days' => ['Mon' => ['Run' => 9.0]], 'notes' => null, 'dayNotes' => [], 'actual' => null]],
+            [
+                [
+                    'weekStart' => '2026-11-23',
+                    'days' => ['Mon' => ['Run' => 9.0]],
+                    'notes' => null,
+                    'dayNotes' => [],
+                    'name' => null,
+                    'dayNames' => [],
+                    'actual' => null,
+                // Nothing in the 4 weeks before: 9 / 5.
+                    'plannedAverage' => 1.8,
+                ],
+            ],
             $this->manager->getWeeks(self::OTHER_ATHLETE_ID, $week, 1),
         );
         self::assertSame(['Mon' => ['Run' => 5.0]], $this->manager->getWeeks(self::ATHLETE_ID, $week, 1)[0]['days']);
@@ -88,6 +103,57 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         self::assertSame('2026-11-23', $view['weekStart']);
         self::assertSame(['Tue' => ['Swim' => 1.0]], $view['days']);
         self::assertCount(1, $this->repository->findAll());
+    }
+
+    public function testSaveStoresTheNamesOfTheWeekAndItsDays(): void
+    {
+        $week = new DateTimeImmutable('2026-11-23');
+
+        $view = $this->manager->save(
+            self::ATHLETE_ID,
+            $week,
+            ['Wed' => ['Bike' => 20]],
+            null,
+            [],
+            '  FTP build phase 1 week 4 ',
+            // A day with only a name is kept.
+            ['Wed' => 'FTP Ride 1hr & Legs', 'Sat' => 'Rest & stretch', 'Sun' => ' '],
+        );
+        $this->entityManager->clear();
+
+        self::assertSame('FTP build phase 1 week 4', $view['name']);
+        self::assertSame(['Wed' => 'FTP Ride 1hr & Legs', 'Sat' => 'Rest & stretch'], $view['dayNames']);
+        $stored = $this->manager->getWeeks(self::ATHLETE_ID, $week, 1)[0];
+        self::assertSame('FTP build phase 1 week 4', $stored['name']);
+        self::assertSame(['Wed' => 'FTP Ride 1hr & Legs', 'Sat' => 'Rest & stretch'], $stored['dayNames']);
+
+        // A week with only a name is kept too.
+        $this->manager->save(self::ATHLETE_ID, $week, [], null, [], 'Taper');
+        self::assertNotNull($this->repository->findOneByAthleteAndWeek(self::ATHLETE_ID, $week));
+    }
+
+    public function testATooLongNameIsNotStored(): void
+    {
+        $this->expectException(InvalidPlan::class);
+        $this->expectExceptionMessage('The name of Mon must be at most 100 characters.');
+
+        $tooLong = ['Mon' => str_repeat('x', 101)];
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-23'), [], null, [], null, $tooLong);
+    }
+
+    public function testAnImportKeepsTheNames(): void
+    {
+        $week = new DateTimeImmutable('2026-11-23');
+        $this->manager->save(self::ATHLETE_ID, $week, ['Wed' => ['Bike' => 20]], null, [], 'Build', ['Wed' => 'FTP Ride']);
+
+        $imported = ['days' => ['Wed' => ['Bike' => 25]], 'notes' => null, 'dayNotes' => []];
+        $this->manager->saveMany(self::ATHLETE_ID, ['2026-11-23' => $imported]);
+        $this->entityManager->clear();
+
+        $stored = $this->manager->getWeeks(self::ATHLETE_ID, $week, 1)[0];
+        self::assertSame(['Wed' => ['Bike' => 25.0]], $stored['days']);
+        self::assertSame('Build', $stored['name']);
+        self::assertSame(['Wed' => 'FTP Ride'], $stored['dayNames']);
     }
 
     public function testSavingAnEmptyPlanRemovesIt(): void
@@ -138,6 +204,113 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         // Neither.
         self::assertSame([], $weeks[2]['days']);
         self::assertNull($weeks[2]['actual']);
+    }
+
+    public function testThePlannedAverageIsThePlanOfTheWeekAndTheActualMilesOfThe4DoneBefore(): void
+    {
+        // Before the weeks asked for: only counts for the averages.
+        $this->stat('2026-06-22', 10);
+        $this->stat('2026-11-02', 4);
+        // The week itself: its plan counts, not its actual miles.
+        $this->stat('2026-11-16', 50);
+        // Done: its actual miles count, not its plan.
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-06-22'), ['Mon' => ['Run' => 99]], null);
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-07-20'), ['Mon' => ['Run' => 5]], null);
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'), ['Mon' => ['Run' => 6]], null);
+        $this->entityManager->clear();
+
+        $current = new DateTimeImmutable('2026-11-23');
+        $july    = $this->manager->getWeeks(self::ATHLETE_ID, new DateTimeImmutable('2026-07-20'), 1, $current);
+        $weeks   = $this->manager->getWeeks(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'), 2, $current);
+
+        self::assertSame(3.0, $july[0]['plannedAverage']); // (10 + 0 + 0 + 0 + 5) / 5
+        self::assertSame(2.0, $weeks[0]['plannedAverage']); // (0 + 0 + 4 + 0 + 6) / 5
+        // Nothing planned.
+        self::assertNull($weeks[1]['plannedAverage']);
+    }
+
+    public function testThePlannedAverageCountsThePlansFromTheCurrentWeekOn(): void
+    {
+        $this->stat('2026-11-09', 2);
+        $this->stat('2026-11-16', 6);
+        $this->stat('2026-11-23', 3);
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'), ['Mon' => ['Run' => 99]], null);
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 8]], null);
+        // Run-equivalent: 35 bike miles are 10.
+        $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-30'), ['Sat' => ['Bike' => 35]], null);
+        $this->entityManager->clear();
+
+        $weeks = $this->manager->getWeeks(
+            self::ATHLETE_ID,
+            new DateTimeImmutable('2026-11-30'),
+            1,
+            new DateTimeImmutable('2026-11-23'),
+        );
+
+        self::assertSame(5.2, $weeks[0]['plannedAverage']); // (0 + 2 + 6 + 8 planned + 10) / 5
+    }
+
+    public function testProgressIsTheActualMilesBeforeTheCurrentWeekAndThePlanFromIt(): void
+    {
+        foreach (['2026-11-23' => 10, '2026-12-07' => 20, '2026-12-14' => 30] as $weekStart => $miles) {
+            $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable($weekStart));
+            $stat->update($miles * WeeklyStat::METERS_PER_MILE, 15 * WeeklyStat::METERS_PER_MILE);
+            $this->entityManager->persist($stat);
+        }
+
+        $this->entityManager->flush();
+        $plans = [
+            // A done week counts its actual miles, not its plan.
+            '2026-12-14' => ['Mon' => ['Run' => 99]],
+            // Run-equivalent: 35 bike miles are 10, 2 swim miles 8.
+            '2026-12-21' => ['Mon' => ['Run' => 10], 'Sat' => ['Bike' => 35]],
+            '2026-12-28' => ['Tue' => ['Swim' => 2]],
+            '2027-01-11' => ['Sun' => ['Run' => 40]],
+        ];
+        foreach ($plans as $weekStart => $days) {
+            $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable($weekStart), $days, null);
+        }
+
+        $this->entityManager->clear();
+
+        $progress = $this->manager->getProgress(self::ATHLETE_ID, new DateTimeImmutable('2026-12-21'));
+
+        self::assertSame('2026-12-21', $progress['currentWeek']);
+        self::assertSame(
+            [
+                ['2026-11-23', 2026, 48, 10.0, 15.0],
+                // Not loaded from Strava.
+                ['2026-11-30', 2026, 49, null, null],
+                ['2026-12-07', 2026, 50, 20.0, 15.0],
+                ['2026-12-14', 2026, 51, 30.0, 15.0],
+            ],
+            array_map(static fn (array $week): array => [
+                $week['weekStart'],
+                $week['year'],
+                $week['week'],
+                $week['totalMiles'],
+                $week['fiveWeekAverage'],
+            ], $progress['done']),
+        );
+        self::assertSame(
+            [
+                // (10 + 0 + 20 + 30 + 20) / 5
+                ['2026-12-21', 2026, 52, 20.0, 16.0],
+                // (0 + 20 + 30 + 20 + 8) / 5
+                ['2026-12-28', 2026, 53, 8.0, 15.6],
+                // Nothing planned.
+                ['2027-01-04', 2027, 1, 0.0, null],
+                // (30 + 20 + 8 + 0 + 40) / 5
+                ['2027-01-11', 2027, 2, 40.0, 19.6],
+            ],
+            array_map(static fn (array $week): array => [
+                $week['weekStart'],
+                $week['year'],
+                $week['week'],
+                $week['plannedMiles'],
+                $week['expectedFiveWeekAverage'],
+            ], $progress['planned']),
+        );
     }
 
     public function testSaveManySavesEveryWeek(): void
@@ -206,5 +379,13 @@ final class WeeklyPlanManagerTest extends KernelTestCase
 
         $this->expectException(InvalidPlan::class);
         WeeklyPlanManager::parseWeekStart('2026-02-30');
+    }
+
+    private function stat(string $weekStart, float $miles): void
+    {
+        $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable($weekStart));
+        $stat->update($miles * WeeklyStat::METERS_PER_MILE, 0.0);
+        $this->entityManager->persist($stat);
+        $this->entityManager->flush();
     }
 }

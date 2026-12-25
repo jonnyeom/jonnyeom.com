@@ -188,19 +188,19 @@ test('loads more weeks when the chart is panned to its first or last weeks', asy
         await expect.poll(() => requested).toContain(url);
     };
 
-    // At first: 10 weeks before the current one to 15 after (and 4 more before, only for the averages).
+    // At first: 10 weeks before the current one to 15 after.
     await expect.poll(shownWeeks).toBe(26);
 
     // At its last weeks, with 25 in view: the 30 after them, then 30 more. Its view also starts 1 week from
-    // its first week: the first pan loads 30 earlier weeks too (and their 4 before, for the averages).
+    // its first week: the first pan loads 30 earlier weeks too.
     await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 16), 30));
-    await expect.poll(() => requested).toContain(weeksFrom(addWeeks(currentWeek, -44), 30));
+    await expect.poll(() => requested).toContain(weeksFrom(addWeeks(currentWeek, -40), 30));
     await expect.poll(shownWeeks).toBe(26 + 30 + 30);
     await panUntilLoaded('ArrowRight', weeksFrom(addWeeks(currentWeek, 46), 30));
     await expect.poll(shownWeeks).toBe(26 + 30 * 3);
 
     // At its first weeks: 30 more before them.
-    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -74), 30));
+    await panUntilLoaded('ArrowLeft', weeksFrom(addWeeks(currentWeek, -70), 30));
     await expect.poll(shownWeeks).toBe(26 + 30 * 4);
 
     // Zoomed out, with more weeks in view: more at once, more than are in view (60, 120, or 240 as

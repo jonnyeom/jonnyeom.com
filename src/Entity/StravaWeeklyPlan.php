@@ -22,8 +22,8 @@ use function trim;
 use function usort;
 
 /**
- * Planned mileage for one athlete and ISO week (Monday start): the week's notes, and a StravaDayPlan
- * for each day with miles or notes.
+ * Planned mileage for one athlete and ISO week (Monday start): the week's name and notes, and a
+ * StravaDayPlan for each day with miles, notes or a name.
  *
  * The counterpart of StravaWeeklyStat: the stat is what was done, the plan is what is intended.
  * Planned distances are stored in miles of the sport itself (e.g. 20 miles of biking).
@@ -37,6 +37,8 @@ class StravaWeeklyPlan
     public const array DAYS = IsoWeek::DAYS;
 
     public const int MAX_NOTES_LENGTH = 2000;
+
+    public const int MAX_NAME_LENGTH = 100;
 
     #[ORM\Id]
     #[ORM\GeneratedValue]
@@ -53,6 +55,10 @@ class StravaWeeklyPlan
 
     #[ORM\Column(type: Types::TEXT, nullable: true)]
     private string|null $notes = null;
+
+    /** E.g. "FTP build phase 1 week 4". */
+    #[ORM\Column(length: self::MAX_NAME_LENGTH, nullable: true)]
+    private string|null $name = null;
 
     /** @var Collection<int, StravaDayPlan> */
     #[ORM\OneToMany(targetEntity: StravaDayPlan::class, mappedBy: 'weekPlan', cascade: ['persist', 'remove'], orphanRemoval: true)]
@@ -80,30 +86,40 @@ class StravaWeeklyPlan
     }
 
     /**
-     * Replaces the planned miles and notes. Days without miles or notes have no StravaDayPlan.
+     * Replaces the planned miles, notes and names. Days without miles, notes or name have no StravaDayPlan.
      *
      * @param array<mixed> $days     miles keyed by day (Mon..Sun), then by sport type (Run, Bike, Swim, Tennis)
      * @param array<mixed> $dayNotes notes keyed by day (Mon..Sun)
+     * @param array<mixed> $dayNames names keyed by day (Mon..Sun), e.g. "FTP Ride 1hr & Legs"
      *
      * @throws InvalidPlan
      */
-    public function update(array $days, string|null $notes = null, array $dayNotes = []): void
-    {
+    public function update(
+        array $days,
+        string|null $notes = null,
+        array $dayNotes = [],
+        string|null $name = null,
+        array $dayNames = [],
+    ): void {
         // Validate everything before changing anything.
         self::assertDays($days);
         self::assertDays($dayNotes);
+        self::assertDays($dayNames);
         $sports     = [];
         $notesByDay = [];
+        $namesByDay = [];
         foreach (self::DAYS as $day) {
             $sports[$day]     = StravaDayPlan::normalizeSports($days[$day] ?? [], $day);
             $notesByDay[$day] = StravaDayPlan::normalizeNotes($dayNotes[$day] ?? null, $day);
+            $namesByDay[$day] = StravaDayPlan::normalizeName($dayNames[$day] ?? null, $day);
         }
 
         $notes = self::normalizeNotes($notes);
+        $name  = self::normalizeName($name);
 
         foreach (self::DAYS as $index => $day) {
             $dayPlan = $this->getDayPlan($day);
-            if ($sports[$day] === [] && $notesByDay[$day] === null) {
+            if ($sports[$day] === [] && $notesByDay[$day] === null && $namesByDay[$day] === null) {
                 if ($dayPlan instanceof StravaDayPlan) {
                     $this->dayPlans->removeElement($dayPlan);
                 }
@@ -116,16 +132,17 @@ class StravaWeeklyPlan
                 $this->dayPlans->add($dayPlan);
             }
 
-            $dayPlan->update($sports[$day], $notesByDay[$day]);
+            $dayPlan->update($sports[$day], $notesByDay[$day], $namesByDay[$day]);
         }
 
         $this->notes     = $notes;
+        $this->name      = $name;
         $this->updatedAt = new DateTimeImmutable();
     }
 
     public function isEmpty(): bool
     {
-        return $this->dayPlans->isEmpty() && $this->notes === null;
+        return $this->dayPlans->isEmpty() && $this->notes === null && $this->name === null;
     }
 
     public function getId(): int|null
@@ -209,6 +226,26 @@ class StravaWeeklyPlan
         return $this->notes;
     }
 
+    public function getName(): string|null
+    {
+        return $this->name;
+    }
+
+    /** @return array<string, string> names by day (Mon..Sun) */
+    public function getDayNames(): array
+    {
+        $names = [];
+        foreach ($this->getDayPlans() as $dayPlan) {
+            if ($dayPlan->getName() === null) {
+                continue;
+            }
+
+            $names[$dayPlan->getDay()] = $dayPlan->getName();
+        }
+
+        return $names;
+    }
+
     public function getUpdatedAt(): DateTimeImmutable
     {
         return $this->updatedAt;
@@ -226,6 +263,17 @@ class StravaWeeklyPlan
                 throw new InvalidPlan(sprintf('Unknown day "%s", expected one of %s.', $day, implode(', ', self::DAYS)));
             }
         }
+    }
+
+    /** @throws InvalidPlan */
+    private static function normalizeName(string|null $name): string|null
+    {
+        $name = $name === null ? '' : trim($name);
+        if (mb_strlen($name) > self::MAX_NAME_LENGTH) {
+            throw new InvalidPlan(sprintf('The name must be at most %d characters.', self::MAX_NAME_LENGTH));
+        }
+
+        return $name === '' ? null : $name;
     }
 
     /** @throws InvalidPlan */
