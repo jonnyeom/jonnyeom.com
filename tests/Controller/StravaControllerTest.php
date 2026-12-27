@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller;
 
-use App\Model\Strava\WeeklyStat;
+use App\Entity\StravaWeeklyStat;
+use App\Repository\StravaWeeklyStatRepository;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
-use DateTime;
+use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -49,11 +50,14 @@ final class StravaControllerTest extends WebTestCase
         $client = self::createClient();
         $client->disableReboot();
 
-        $stravaDataProvider = $this->createMock(StravaDataProvider::class);
-        $stravaDataProvider
+        $repository = $this->createMock(StravaWeeklyStatRepository::class);
+        $repository
             ->expects($this->atLeastOnce())
-            ->method('getStoredWeeklyStats')
-            ->willReturn([new WeeklyStat((new DateTime('monday this week'))->format('Y-m-d'))]);
+            ->method('findLatestForAthlete')
+            ->with(67890)
+            ->willReturn([new StravaWeeklyStat(67890, new DateTimeImmutable('monday this week'))]);
+        self::getContainer()->set(StravaWeeklyStatRepository::class, $repository);
+        $stravaDataProvider = $this->createMock(StravaDataProvider::class);
         // Viewing never calls Strava.
         $stravaDataProvider->expects($this->never())->method('refresh');
         $stravaDataProvider->expects($this->never())->method('reset');

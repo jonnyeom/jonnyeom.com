@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Command;
 
 use App\Exception\Strava\AccessTokenMissing;
-use App\Model\Strava\WeeklyStat;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
@@ -17,7 +16,6 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 use Throwable;
 
 use function count;
-use function round;
 use function sprintf;
 
 /**
@@ -54,7 +52,7 @@ final class StravaRefreshStatsCommand extends Command
         $result = Command::SUCCESS;
         foreach ($athleteIds as $athleteId) {
             try {
-                $weeklyStats = $this->stravaDataProvider->refreshLatestStats($athleteId);
+                $weeklyStats = $this->stravaDataProvider->refresh($athleteId);
             } catch (AccessTokenMissing) {
                 $io->warning(sprintf('No Strava token is stored for athlete %d; they have to connect to Strava at /strava first.', $athleteId));
 
@@ -83,7 +81,7 @@ final class StravaRefreshStatsCommand extends Command
                 count($weeklyStats),
                 $athleteId,
                 $weeklyStats[0]->getTotalMiles(),
-                round($weeklyStats[0]->getFiveWeekAverage() / WeeklyStat::METERS_PER_MILE, 1),
+                $weeklyStats[0]->getFiveWeekAverageMiles(),
             ));
         }
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Enum\SportType;
-use App\Model\Strava\DailyStat;
 use App\Model\Strava\WeeklyStat;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
@@ -17,7 +16,7 @@ use function round;
  * One Strava activity of a StravaDayStat: what was done, the counterpart of a StravaPlannedActivity.
  * Its miles are of the sport itself, like the plan's.
  *
- * @phpstan-import-type Activity from DailyStat
+ * @phpstan-import-type Activity from WeeklyStat
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'strava_activity')]
@@ -99,6 +98,12 @@ class StravaActivity
     public function getStravaSportType(): string
     {
         return $this->stravaSportType;
+    }
+
+    /** The name of its Strava sport type, e.g. "Ride" for "VirtualRide" (SportType::stravaLabel()). */
+    public function getSportLabel(): string
+    {
+        return SportType::stravaLabel($this->stravaSportType);
     }
 
     public function getMiles(): float

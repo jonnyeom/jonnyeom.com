@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Enum\SportType;
-use App\Model\Strava\DailyStat;
 use App\Model\Strava\IsoWeek;
+use App\Model\Strava\WeeklyStat;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
+use function array_keys;
 use function array_map;
 use function round;
 use function usort;
@@ -21,7 +22,7 @@ use function usort;
  * What was done on one day of a StravaWeeklyStat: its Strava activities. The counterpart of a
  * StravaDayPlan. Only days with activities have a row.
  *
- * @phpstan-import-type Activity from DailyStat
+ * @phpstan-import-type Activity from WeeklyStat
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'strava_day_stat')]
@@ -95,6 +96,23 @@ class StravaDayStat
         usort($activities, static fn (StravaActivity $a, StravaActivity $b): int => $a->getStartDateLocal() <=> $b->getStartDateLocal());
 
         return $activities;
+    }
+
+    /** Total relative (run-equivalent) miles of the day, like StravaWeeklyStat::getTotalMiles(). */
+    public function getTotalMiles(): float
+    {
+        $miles = 0.0;
+        foreach ($this->activities as $activity) {
+            $miles += $activity->getSport()?->relativeDistance($activity->getMiles()) ?? 0.0;
+        }
+
+        return round($miles, 1);
+    }
+
+    /** @return list<SportType> the sports done that day, in SportType order */
+    public function getSportTypes(): array
+    {
+        return array_map(SportType::from(...), array_keys($this->getSports()));
     }
 
     /**

@@ -75,7 +75,7 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
     /**
      * The $limit stored weeks right before $weekStart.
      *
-     * @return StravaWeeklyStat[] newest first
+     * @return list<StravaWeeklyStat> newest first
      */
     public function findBeforeWeek(int $athleteId, DateTimeImmutable $weekStart, int $limit): array
     {
@@ -114,7 +114,7 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
         return $results;
     }
 
-    /** @return StravaWeeklyStat[] newest first */
+    /** @return list<StravaWeeklyStat> newest first */
     public function findLatestForAthlete(int $athleteId, int $limit): array
     {
         return $this->limited(

@@ -12,10 +12,6 @@ use DateTime;
 use DateTimeImmutable;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Token\AccessToken;
-use Symfony\Component\HttpFoundation\Request;
-use Symfony\Component\HttpFoundation\RequestStack;
-use Symfony\Component\HttpFoundation\Session\SessionInterface;
-use Throwable;
 
 use function array_key_exists;
 use function array_map;
@@ -23,7 +19,6 @@ use function array_merge;
 use function array_reverse;
 use function array_slice;
 use function array_values;
-use function assert;
 use function count;
 use function date;
 use function min;
@@ -31,13 +26,14 @@ use function sprintf;
 use function strtotime;
 
 /**
- * Reads the weekly stats from the database, and refreshes them from Strava on demand.
- *
- * The database is the source of truth for the stats page. Strava is only called to:
- * - refresh the latest week(s): refresh() (Refresh button) and refreshLatestStats()
- *   (app:strava:refresh-stats command);
+ * Loads an athlete's weekly stats from Strava and stores them. The pages read the stored weeks
+ * (StravaWeeklyStatRepository); Strava is only called to:
+ * - refresh the latest week(s): refresh() (Refresh button, app:strava:refresh-stats command);
  * - reload the last RESET_MONTHS months: reset() (Reset button);
  * - load the weeks before the oldest stored one: loadOlderWeeks() ("Load more" past the stored weeks).
+ *
+ * The callers say which athlete: the session of the browser (WeeklyStatsTable) or the allowlist (commands).
+ * WeeklyStat is the DTO the activities are grouped and totalled in before WeeklyStatRecorder stores them.
  */
 class StravaDataProvider
 {
@@ -53,9 +49,7 @@ class StravaDataProvider
     private const int RESET_MONTHS = 4;
 
     public function __construct(
-        private readonly RequestStack $requestStack,
         private readonly ClientProvider $clientProvider,
-        private readonly AthleteGuard $athleteGuard,
         private readonly WeeklyStatRecorder $weeklyStatRecorder,
         private readonly StravaWeeklyStatRepository $weeklyStatRepository,
         private readonly StravaTokenManager $tokenManager,
@@ -63,41 +57,16 @@ class StravaDataProvider
     }
 
     /**
-     * Returns the newest $limit stored weeks of the connected athlete (newest first), read from the
-     * database only. Never calls Strava.
-     *
-     * @return array<int, WeeklyStat>
-     *
-     * @throws AccessTokenMissing When not connected (e.g. the session ran out while the page was open):
-     *                            the stats are private.
-     */
-    public function getStoredWeeklyStats(int $limit): array
-    {
-        $request   = $this->requestStack->getCurrentRequest();
-        $athleteId = $request === null ? null : $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
-        if ($athleteId === null) {
-            throw new AccessTokenMissing();
-        }
-
-        return array_map(
-            static fn (StravaWeeklyStat $stat): WeeklyStat => $stat->toWeeklyStat(),
-            $this->weeklyStatRepository->findLatestForAthlete($athleteId, $limit),
-        );
-    }
-
-    /**
-     * Refresh button: refreshes the latest week(s) from Strava, for the connected athlete.
+     * Refreshes the latest week(s) from Strava: the Refresh button and the app:strava:refresh-stats command.
      *
      * @return array<int, WeeklyStat> the refreshed weeks, newest first
      *
-     * @throws AccessTokenMissing
+     * @throws AccessTokenMissing When no token is stored (the athlete has to connect at /strava first).
      * @throws IdentityProviderException
      */
-    public function refresh(): array
+    public function refresh(int $athleteId): array
     {
-        $athleteId = $this->getConnectedAthleteId();
-
-        return $this->refreshLatestWeeks($athleteId, $this->getApiToken($athleteId));
+        return $this->refreshLatestWeeks($athleteId, $this->tokenManager->getValidToken($athleteId));
     }
 
     /**
@@ -108,11 +77,9 @@ class StravaDataProvider
      * @throws AccessTokenMissing
      * @throws IdentityProviderException
      */
-    public function reset(): array
+    public function reset(int $athleteId): array
     {
-        $athleteId = $this->getConnectedAthleteId();
-
-        return $this->reloadRecentWeeks($athleteId, $this->getApiToken($athleteId));
+        return $this->reloadRecentWeeks($athleteId, $this->tokenManager->getValidToken($athleteId));
     }
 
     /**
@@ -124,10 +91,9 @@ class StravaDataProvider
      * @throws AccessTokenMissing
      * @throws IdentityProviderException
      */
-    public function loadOlderWeeks(int $count): array
+    public function loadOlderWeeks(int $athleteId, int $count): array
     {
-        $athleteId   = $this->getConnectedAthleteId();
-        $accessToken = $this->getApiToken($athleteId);
+        $accessToken = $this->tokenManager->getValidToken($athleteId);
 
         $oldestStored = $this->weeklyStatRepository->findOldestForAthlete($athleteId);
         if (! $oldestStored instanceof StravaWeeklyStat) {
@@ -140,20 +106,6 @@ class StravaDataProvider
         $this->weeklyStatRecorder->record($athleteId, $weeklyStats);
 
         return $weeklyStats;
-    }
-
-    /**
-     * Refreshes the latest week(s) of an athlete without a browser session, for the
-     * app:strava:refresh-stats command. Uses the athlete's token stored in the database.
-     *
-     * @return array<int, WeeklyStat> the refreshed weeks, newest first
-     *
-     * @throws AccessTokenMissing When no token is stored (the athlete has to connect at /strava first).
-     * @throws IdentityProviderException
-     */
-    public function refreshLatestStats(int $athleteId): array
-    {
-        return $this->refreshLatestWeeks($athleteId, $this->tokenManager->getValidToken($athleteId));
     }
 
     /**
@@ -178,48 +130,11 @@ class StravaDataProvider
     }
 
     /**
-     * @throws AccessTokenMissing
-     * @throws IdentityProviderException
-     */
-    public function confirmConnection(): bool
-    {
-        $this->getApiToken($this->getConnectedAthleteId());
-
-        return true;
-    }
-
-    /**
-     * @param array<int, mixed> $activities
+     * The 5-week average of each week: of the week and the (up to) 4 before it in $weeklyStats, oldest first.
      *
-     * @return array<int|string, WeeklyStat>
+     * @param WeeklyStat[] $weeklyStats
      */
-    public static function generateWeeklyStats(array $activities): array
-    {
-        $weekOfActivity = new DateTime($activities[0]['start_date_local']);
-        $today          = new DateTime();
-        $weeklyStats    = [];
-
-        do {
-            $firstDayOfWeek = date('Y-m-d', strtotime('monday this week', $weekOfActivity->getTimestamp()));
-
-            $weeklyStats[$weekOfActivity->format('o.W')] = new WeeklyStat($firstDayOfWeek);
-            $weekOfActivity                              = $weekOfActivity->modify('+ 1 week');
-        } while (
-            $weekOfActivity->format('o') < $today->format('o') ||
-            ($weekOfActivity->format('o') === $today->format('o') &&
-                $weekOfActivity->format('W') <= $today->format('W'))
-        );
-
-        foreach ($activities as $item) {
-            $date = new DateTime($item['start_date_local']);
-            $weeklyStats[$date->format('o.W')]->addStravaActivity($item);
-        }
-
-        return $weeklyStats;
-    }
-
-    /** @param WeeklyStat[] $weeklyStats */
-    public static function calculateWeeklyMetrics(array $weeklyStats): void
+    private static function calculateWeeklyMetrics(array $weeklyStats): void
     {
         $dekeyedWeeklyStats = array_values($weeklyStats);
         foreach ($dekeyedWeeklyStats as $index => $weeklyStat) {
@@ -354,7 +269,7 @@ class StravaDataProvider
 
         $weeklyStats = array_values($weeklyStats);
 
-        static::calculateWeeklyMetrics(array_merge($history, $weeklyStats));
+        self::calculateWeeklyMetrics(array_merge($history, $weeklyStats));
 
         return array_reverse($weeklyStats);
     }
@@ -391,62 +306,5 @@ class StravaDataProvider
         } while (count($response) === self::ACTIVITIES_PER_PAGE);
 
         return $activities;
-    }
-
-    /**
-     * Checks the session belongs to an allowed, connected athlete, without calling Strava, and
-     * returns that athlete's ID.
-     *
-     * @throws AccessTokenMissing
-     */
-    private function getConnectedAthleteId(): int
-    {
-        $session   = $this->getSession();
-        $athleteId = $this->athleteGuard->getConnectedAthleteId($session);
-
-        // Only the athletes of STRAVA_ATHLETE_IDS may use the integration.
-        if ($athleteId === null) {
-            $this->athleteGuard->disconnect($session);
-
-            throw new AccessTokenMissing();
-        }
-
-        // The session is locked until it's saved (PdoSessionHandler), and the Strava calls that follow can
-        // take long: save it now, so the athlete's other requests (e.g. the Plan page) don't wait for them.
-        $session->save();
-
-        return $athleteId;
-    }
-
-    private function getSession(): SessionInterface
-    {
-        $request = $this->requestStack->getCurrentRequest();
-        assert($request instanceof Request);
-
-        return $request->getSession();
-    }
-
-    /**
-     * Returns a valid Strava token for the connected athlete.
-     *
-     * The token only lives in the database (also used by app:strava:refresh-stats): Strava
-     * rotates refresh tokens, so a single copy is kept.
-     *
-     * @throws AccessTokenMissing
-     * @throws IdentityProviderException
-     */
-    private function getApiToken(int $athleteId): AccessToken
-    {
-        try {
-            return $this->tokenManager->getValidToken($athleteId);
-        } catch (Throwable $e) {
-            // Connected, but no token is stored or Strava rejected it: disconnect so the connect
-            // page offers a new login instead of redirecting back.
-            if ($e instanceof AccessTokenMissing || $e instanceof IdentityProviderException) {
-                $this->athleteGuard->disconnect($this->getSession());
-            }
-
-            throw $e;
-        }
     }
 }

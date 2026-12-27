@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Tests\Model\Strava;
 
-use App\Model\Strava\DailyStat;
+use App\Model\Strava\WeeklyStat;
 
-/** @phpstan-import-type Activity from DailyStat */
+/** @phpstan-import-type Activity from WeeklyStat */
 trait UseSampleWeeklyActivities
 {
     /** @return array<int, Activity> */
