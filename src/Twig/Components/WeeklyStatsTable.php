@@ -80,7 +80,7 @@ class WeeklyStatsTable extends AbstractController
             return null;
         }
 
-        $redirect = $this->onStrava(
+        $redirect = $this->withConnectedAthlete(
             fn (int $athleteId): array => $this->stravaDataProvider->loadOlderWeeks($athleteId, $missing),
         );
 
@@ -97,7 +97,7 @@ class WeeklyStatsTable extends AbstractController
     #[LiveAction]
     public function refresh(): RedirectResponse|null
     {
-        return $this->onStrava(function (int $athleteId): void {
+        return $this->withConnectedAthlete(function (int $athleteId): void {
             $this->stravaDataProvider->refresh($athleteId);
             $this->notice = 'Updated with fresh Strava data';
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
@@ -110,7 +110,7 @@ class WeeklyStatsTable extends AbstractController
     #[LiveAction]
     public function reset(): RedirectResponse|null
     {
-        return $this->onStrava(function (int $athleteId): void {
+        return $this->withConnectedAthlete(function (int $athleteId): void {
             $this->stravaDataProvider->reset($athleteId);
             $this->wasReset = true;
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
@@ -185,7 +185,7 @@ class WeeklyStatsTable extends AbstractController
      *
      * @param callable(int): mixed $action called with the athlete ID
      */
-    private function onStrava(callable $action): RedirectResponse|null
+    private function withConnectedAthlete(callable $action): RedirectResponse|null
     {
         $session   = $this->requestStack->getSession();
         $athleteId = $this->athleteGuard->getConnectedAthleteId($session);
