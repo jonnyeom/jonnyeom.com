@@ -6,10 +6,12 @@ namespace App\Mcp;
 
 use App\Entity\StravaDayPlan;
 use App\Entity\StravaWeeklyPlan;
+use App\Entity\StravaWeeklyStat;
 use App\Enum\SportType;
 use App\Exception\Strava\InvalidPlan;
 use App\Model\Strava\IsoWeek;
 use App\Repository\StravaWeeklyPlanRepository;
+use App\Repository\StravaWeeklyStatRepository;
 use App\Security\McpAthlete;
 use App\Service\Strava\WeeklyPlanManager;
 use DateTimeImmutable;
@@ -18,6 +20,7 @@ use Mcp\Capability\Attribute\McpTool;
 use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Schema\ToolAnnotations;
+use Psr\Clock\ClockInterface;
 use Symfony\Bundle\SecurityBundle\Security;
 
 use function array_map;
@@ -75,8 +78,10 @@ final readonly class PlanTools
 
     public function __construct(
         private StravaWeeklyPlanRepository $planRepository,
+        private StravaWeeklyStatRepository $statRepository,
         private Security $security,
         private WeeklyPlanManager $planManager,
+        private ClockInterface|null $clock = null,
     ) {
     }
 
@@ -105,16 +110,34 @@ final readonly class PlanTools
         #[Schema(description: 'ISO week number, 1-53', minimum: 1, maximum: 53)]
         int $week,
     ): array {
-        $monday = self::date($year, $week, 'Mon');
-        $plan   = $this->planRepository->findOneByAthleteAndIsoWeek($this->athleteId(), $year, $week);
+        $monday         = self::date($year, $week, 'Mon');
+        $today          = $this->today();
+        $todayKey       = $today->format('Y-m-d');
+        $mondayKey      = $monday->format('Y-m-d');
+        $currentWeekKey = IsoWeek::weekStartOf($today)->format('Y-m-d');
+        $athleteId      = $this->athleteId();
+
+        // Past weeks use stats; current week uses stats for previous days and plan from today onward;
+        // future weeks use the plan.
+        $plan = $mondayKey >= $currentWeekKey
+            ? $this->planRepository->findOneByAthleteAndIsoWeek($athleteId, $year, $week)
+            : null;
+        $stat = $mondayKey < $todayKey
+            ? $this->statRepository->findOneByAthleteAndIsoWeek($athleteId, $year, $week)
+            : null;
 
         return [
             'year' => $year,
             'week' => $week,
-            'weekStart' => $monday->format('Y-m-d'),
+            'weekStart' => $mondayKey,
             'name' => $plan?->getName(),
             'notes' => $plan?->getNotes(),
-            'days' => array_map(fn (string $day): array => $this->dayView($plan, $year, $week, $day), IsoWeek::DAYS),
+            'days' => array_map(
+                static fn (string $day): array => self::date($year, $week, $day)->format('Y-m-d') < $todayKey
+                    ? self::statDayView($stat, $year, $week, $day)
+                    : self::dayView($plan, $year, $week, $day),
+                IsoWeek::DAYS,
+            ),
         ];
     }
 
@@ -149,7 +172,7 @@ final readonly class PlanTools
         self::date($year, $week, $day);
         $plan = $this->planRepository->findOneByAthleteAndIsoWeek($this->athleteId(), $year, $week);
 
-        return ['year' => $year, 'week' => $week] + $this->dayView($plan, $year, $week, $day);
+        return ['year' => $year, 'week' => $week] + self::dayView($plan, $year, $week, $day);
     }
 
     /**
@@ -171,7 +194,7 @@ final readonly class PlanTools
     {
         return $this->planManager->getProgress(
             $this->athleteId(),
-            IsoWeek::weekStartOf(),
+            IsoWeek::weekStartOf($this->today()),
         );
     }
 
@@ -412,7 +435,22 @@ final readonly class PlanTools
     }
 
     /** @return DayPlanView */
-    private function dayView(StravaWeeklyPlan|null $plan, int $year, int $week, string $day): array
+    private static function statDayView(StravaWeeklyStat|null $stat, int $year, int $week, string $day): array
+    {
+        $dayStat = $stat?->getDayStat($day);
+
+        return [
+            'day' => $day,
+            'date' => self::date($year, $week, $day)->format('Y-m-d'),
+            'name' => null,
+            // miles by sport, e.g. {"Bike": 20}: an object even when empty
+            'sports' => (object) ($dayStat?->getSports() ?? []),
+            'notes' => null,
+        ];
+    }
+
+    /** @return DayPlanView */
+    private static function dayView(StravaWeeklyPlan|null $plan, int $year, int $week, string $day): array
     {
         $dayPlan = $plan?->getDayPlan($day);
 
@@ -424,6 +462,11 @@ final readonly class PlanTools
             'sports' => (object) ($dayPlan?->getSports() ?? []),
             'notes' => $dayPlan?->getNotes(),
         ];
+    }
+
+    private function today(): DateTimeImmutable
+    {
+        return ($this->clock?->now() ?? new DateTimeImmutable())->setTime(0, 0);
     }
 
     /** @throws ToolCallException for an unknown day or a week the year doesn't have. */

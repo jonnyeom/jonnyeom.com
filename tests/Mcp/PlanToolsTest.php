@@ -7,6 +7,7 @@ namespace App\Tests\Mcp;
 use App\Entity\StravaWeeklyPlan;
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
+use App\Mcp\PlanTools;
 use App\Model\Strava\IsoWeek;
 use App\Model\Strava\StravaActivityData;
 use App\Repository\StravaWeeklyPlanRepository;
@@ -16,8 +17,10 @@ use DateTimeImmutable;
 use Jose\Component\KeyManagement\JWKFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use Psr\Clock\ClockInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Bundle\SecurityBundle\Security;
 
 use function array_filter;
 use function array_keys;
@@ -110,11 +113,13 @@ final class PlanToolsTest extends WebTestCase
 
     public function testGetWeekPlanIsTheAthletesOwnWeek(): void
     {
+        $this->freezeDate('2026-12-16');
         $this->planRepository
             ->expects($this->once())
             ->method('findOneByAthleteAndIsoWeek')
             ->with(12345, 2026, 52)
             ->willReturn(self::plan());
+        $this->statRepository->expects($this->never())->method('findOneByAthleteAndIsoWeek');
 
         $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 52]);
 
@@ -141,7 +146,9 @@ final class PlanToolsTest extends WebTestCase
 
     public function testGetWeekPlanOfAWeekWithoutAPlan(): void
     {
+        $this->freezeDate('2026-12-23');
         $this->planRepository->method('findOneByAthleteAndIsoWeek')->willReturn(null);
+        $this->statRepository->expects($this->never())->method('findOneByAthleteAndIsoWeek');
 
         $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 53]);
 
@@ -151,6 +158,124 @@ final class PlanToolsTest extends WebTestCase
         self::assertSame([], $week['days'][6]['sports']);
         // decoded as arrays above: the JSON has an object, like a planned day's
         self::assertStringContainsString('"sports":{}', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testGetWeekPlanOfAPastWeekReturnsStatsFormattedAsAPlan(): void
+    {
+        $this->freezeDate('2026-12-23');
+        $this->planRepository->expects($this->never())->method('findOneByAthleteAndIsoWeek');
+        $this->statRepository
+            ->expects($this->once())
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 51)
+            ->willReturn(self::stat());
+
+        $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 51]);
+
+        self::assertSame(2026, $week['year']);
+        self::assertSame(51, $week['week']);
+        self::assertSame('2026-12-14', $week['weekStart']);
+        self::assertNull($week['name']);
+        self::assertNull($week['notes']);
+        self::assertCount(7, $week['days']);
+        self::assertSame(
+            ['day' => 'Mon', 'date' => '2026-12-14', 'name' => null, 'sports' => [], 'notes' => null],
+            $week['days'][0],
+        );
+        self::assertSame(
+            ['day' => 'Tue', 'date' => '2026-12-15', 'name' => null, 'sports' => ['Run' => 5, 'Bike' => 10], 'notes' => null],
+            $week['days'][1],
+        );
+        self::assertStringContainsString('"sports":{}', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testGetWeekPlanOfTheCurrentWeekMixesPastStatsAndUpcomingPlan(): void
+    {
+        // Wednesday of ISO week 52 (2026-12-21..2026-12-27).
+        $this->freezeDate('2026-12-23');
+
+        $plan = new StravaWeeklyPlan(12345, new DateTimeImmutable('2026-12-21'));
+        $plan->update(
+            ['Tue' => ['Bike' => 20], 'Wed' => ['Run' => 6], 'Thu' => ['Swim' => 1]],
+            'Build week',
+            ['Tue' => 'Planned ride', 'Wed' => 'Tempo run'],
+            'Phase 1 week 5',
+            ['Tue' => 'FTP Ride', 'Wed' => 'Tempo'],
+        );
+
+        $stat = new StravaWeeklyStat(12345, new DateTimeImmutable('2026-12-21'));
+        $stat->replaceActivities([
+            StravaActivityData::fromStrava(['id' => 10, 'sport_type' => 'Run', 'distance' => 4 * 1609.34, 'start_date_local' => '2026-12-21T07:00:00Z']),
+            StravaActivityData::fromStrava(['id' => 11, 'sport_type' => 'Ride', 'distance' => 15 * 1609.34, 'start_date_local' => '2026-12-22T07:00:00Z']),
+            // Activity already logged today: today still uses the plan.
+            StravaActivityData::fromStrava(['id' => 12, 'sport_type' => 'Run', 'distance' => 3 * 1609.34, 'start_date_local' => '2026-12-23T07:00:00Z']),
+        ]);
+
+        $this->planRepository
+            ->expects($this->once())
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 52)
+            ->willReturn($plan);
+        $this->statRepository
+            ->expects($this->once())
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 52)
+            ->willReturn($stat);
+
+        $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 52]);
+
+        self::assertSame('Phase 1 week 5', $week['name']);
+        self::assertSame('Build week', $week['notes']);
+        // Mon & Tue (before today): actual stats.
+        self::assertSame(
+            ['day' => 'Mon', 'date' => '2026-12-21', 'name' => null, 'sports' => ['Run' => 4], 'notes' => null],
+            $week['days'][0],
+        );
+        self::assertSame(
+            ['day' => 'Tue', 'date' => '2026-12-22', 'name' => null, 'sports' => ['Bike' => 15], 'notes' => null],
+            $week['days'][1],
+        );
+        // Wed (today) and Thu (future): plan.
+        self::assertSame(
+            ['day' => 'Wed', 'date' => '2026-12-23', 'name' => 'Tempo', 'sports' => ['Run' => 6], 'notes' => 'Tempo run'],
+            $week['days'][2],
+        );
+        self::assertSame(
+            ['day' => 'Thu', 'date' => '2026-12-24', 'name' => null, 'sports' => ['Swim' => 1], 'notes' => null],
+            $week['days'][3],
+        );
+    }
+
+    public function testGetWeekPlanOfAPastWeekWithoutStatsReturnsEmptyDays(): void
+    {
+        $this->freezeDate('2026-12-23');
+        $this->planRepository->expects($this->never())->method('findOneByAthleteAndIsoWeek');
+        $this->statRepository->method('findOneByAthleteAndIsoWeek')->willReturn(null);
+
+        $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 51]);
+
+        self::assertSame('2026-12-14', $week['weekStart']);
+        self::assertNull($week['name']);
+        self::assertNull($week['notes']);
+        self::assertCount(7, $week['days']);
+        self::assertSame([], $week['days'][0]['sports']);
+        self::assertStringContainsString('"sports":{}', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testGetWeekPlanOnMondayUsesOnlyThePlan(): void
+    {
+        $this->freezeDate('2026-12-21');
+        $this->planRepository
+            ->expects($this->once())
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 52)
+            ->willReturn(self::plan());
+        $this->statRepository->expects($this->never())->method('findOneByAthleteAndIsoWeek');
+
+        $week = $this->callTool('get-week-plan', ['year' => 2026, 'week' => 52]);
+
+        self::assertSame('FTP build phase 1 week 4', $week['name']);
+        self::assertSame(['Bike' => 20], $week['days'][1]['sports']);
     }
 
     public function testGetDayPlan(): void
@@ -546,6 +671,27 @@ final class PlanToolsTest extends WebTestCase
 
         self::assertTrue($result['isError']);
         self::assertSame('Reading the stats needs the stats:read scope.', $result['content'][0]['text']);
+    }
+
+    private function freezeDate(string $date): void
+    {
+        $clock    = new class ($date) implements ClockInterface {
+            public function __construct(private readonly string $date)
+            {
+            }
+
+            public function now(): DateTimeImmutable
+            {
+                return new DateTimeImmutable($this->date);
+            }
+        };
+        $security = self::getContainer()->get(Security::class);
+        self::assertInstanceOf(Security::class, $security);
+
+        self::getContainer()->set(
+            PlanTools::class,
+            new PlanTools($this->planRepository, $this->statRepository, $security, $this->planManager, $clock),
+        );
     }
 
     private static function statsToken(): string
