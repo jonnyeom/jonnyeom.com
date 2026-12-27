@@ -5,18 +5,16 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Enum\SportType;
-use App\Model\Strava\WeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use DateTimeImmutable;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
-use function round;
+use function abs;
 
 /**
  * One Strava activity of a StravaDayStat: what was done, the counterpart of a StravaPlannedActivity.
  * Its miles are of the sport itself, like the plan's.
- *
- * @phpstan-import-type Activity from WeeklyStat
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'strava_activity')]
@@ -50,29 +48,30 @@ class StravaActivity
         $this->sport = SportType::fromStrava($stravaSportType);
     }
 
-    /** @param Activity $activity */
-    public static function fromStrava(StravaDayStat $dayStat, array $activity): self
+    public static function fromData(StravaDayStat $dayStat, StravaActivityData $data): self
     {
         return new self(
             $dayStat,
-            $activity['id'] ?? null,
-            $activity['sport_type'],
-            $activity['distance'] / WeeklyStat::METERS_PER_MILE,
-            new DateTimeImmutable($activity['start_date_local']),
+            $data->stravaId,
+            $data->sportType,
+            $data->miles,
+            $data->startDateLocal,
         );
     }
 
-    /** @return Activity as Strava gives it (distance in meters) */
-    public function toStrava(): array
+    /** Whether this stored activity has the same fields as the incoming Strava activity. */
+    public function matches(StravaActivityData $data): bool
     {
-        $activity = [
-            'sport_type' => $this->stravaSportType,
-            // Rounded: miles converted back can be 4999.999… instead of 5000.
-            'distance' => round($this->miles * WeeklyStat::METERS_PER_MILE, 2),
-            'start_date_local' => $this->startDateLocal->format('Y-m-d\TH:i:s\Z'),
-        ];
+        return $this->stravaId === $data->stravaId
+            && $this->stravaSportType === $data->sportType
+            && abs($this->miles - $data->miles) < 1e-6
+            && $this->startDateLocal->format('Y-m-d H:i:s') === $data->startDateLocal->format('Y-m-d H:i:s');
+    }
 
-        return $this->stravaId === null ? $activity : ['id' => $this->stravaId] + $activity;
+    /** Re-derives the counted sport from Strava's sport_type (e.g. after SportType::fromStrava() changes). */
+    public function refreshSport(): void
+    {
+        $this->sport = SportType::fromStrava($this->stravaSportType);
     }
 
     public function getId(): int|null
@@ -109,6 +108,12 @@ class StravaActivity
     public function getMiles(): float
     {
         return $this->miles;
+    }
+
+    /** Run-equivalent miles of this activity, or 0 when its sport doesn't count. */
+    public function getRelativeMiles(): float
+    {
+        return $this->sport?->relativeDistance($this->miles) ?? 0.0;
     }
 
     public function getStartDateLocal(): DateTimeImmutable

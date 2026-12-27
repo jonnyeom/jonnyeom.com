@@ -6,17 +6,18 @@ namespace App\Tests\Service\Strava;
 
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\AccessTokenMissing;
-use App\Model\Strava\WeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use App\Repository\StravaWeeklyStatRepository;
 use App\Service\Strava\ClientProvider;
 use App\Service\Strava\StravaDataProvider;
 use App\Service\Strava\StravaTokenManager;
-use App\Service\Strava\WeeklyStatRecorder;
 use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Token\AccessToken;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use RuntimeException;
 use Strava\API\Client;
 
@@ -45,8 +46,8 @@ final class StravaDataProviderTest extends TestCase
     /** @var MockObject&Client */
     private MockObject $stravaClient;
 
-    /** @var MockObject&WeeklyStatRecorder */
-    private MockObject $recorder;
+    /** @var MockObject&EntityManagerInterface */
+    private MockObject $entityManager;
 
     /** @var MockObject&StravaWeeklyStatRepository */
     private MockObject $repository;
@@ -71,13 +72,16 @@ final class StravaDataProviderTest extends TestCase
         $this->clientProvider = $this->createMock(ClientProvider::class);
         $this->clientProvider->method('getAPIClient')->willReturn($this->stravaClient);
 
-        $this->recorder     = $this->createMock(WeeklyStatRecorder::class);
+        $this->entityManager = $this->createMock(EntityManagerInterface::class);
+        $this->entityManager
+            ->method('wrapInTransaction')
+            ->willReturnCallback(fn (callable $callback): mixed => $callback($this->entityManager));
         $this->repository   = $this->createMock(StravaWeeklyStatRepository::class);
         $this->tokenManager = $this->createMock(StravaTokenManager::class);
 
         $this->provider = new StravaDataProvider(
             $this->clientProvider,
-            $this->recorder,
+            $this->entityManager,
             $this->repository,
             $this->tokenManager,
         );
@@ -92,11 +96,13 @@ final class StravaDataProviderTest extends TestCase
     {
         // Stored with stale totals and averages (e.g. an old bike weighting).
         $first = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-09'));
-        $first->update(11666.7, 11666.7, [
-            ['sport_type' => 'Ride', 'distance' => 35000.0, 'start_date_local' => '2026-11-09T08:00:00Z'],
+        $first->replaceActivities([
+            StravaActivityData::fromStrava(['sport_type' => 'Ride', 'distance' => 35000.0, 'start_date_local' => '2026-11-09T08:00:00Z']),
         ]);
+        (new ReflectionProperty($first, 'totalDistance'))->setValue($first, 11666.7);
+        $first->setFiveWeekAverage(11666.7);
+
         $second = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
-        $second->update(0.0, 0.0, []);
 
         $this->repository
             ->expects($this->once())
@@ -105,23 +111,16 @@ final class StravaDataProviderTest extends TestCase
             ->willReturn([$first, $second]);
         $this->clientProvider->expects($this->never())->method('getAPIClient');
         $this->tokenManager->expects($this->never())->method('getValidToken');
-
-        $recorded = [];
-        $this->recorder
-            ->expects($this->once())
-            ->method('record')
-            ->willReturnCallback(static function (int $athleteId, array $stats) use (&$recorded): void {
-                $recorded = $stats;
-            });
+        $this->entityManager->expects($this->once())->method('flush');
 
         $stats = $this->provider->recalculateStoredStats(self::ALLOWED_ATHLETE_ID);
 
-        self::assertCount(2, $recorded);
-        self::assertSame(10000.0, $recorded[0]->getTotalDistance()); // 35000 / 3.5
-        self::assertSame(10000.0, $recorded[0]->getFiveWeekAverage());
-        self::assertSame(5000.0, $recorded[1]->getFiveWeekAverage()); // (10000 + 0) / 2
+        self::assertCount(2, $stats);
+        self::assertSame(10000.0, $first->getTotalDistance()); // 35000 / 3.5
+        self::assertSame(10000.0, $first->getFiveWeekAverage());
+        self::assertSame(5000.0, $second->getFiveWeekAverage()); // (10000 + 0) / 2
         // Newest first.
-        self::assertSame('2026-11-16', $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame('2026-11-16', $stats[0]->getWeekStart()->format('Y-m-d'));
     }
 
     public function testRefreshOnlyFetchesFromTheLatestStoredWeek(): void
@@ -130,20 +129,23 @@ final class StravaDataProviderTest extends TestCase
         $lastMonday = $this->mondayThisWeek - self::WEEK;
 
         // Last week was stored before its Sunday run; this week has a new run.
+        $latestStored = $this->storedWeek($lastMonday, 3000.0);
+        $history      = [ // Newest first, like the repository.
+            $this->storedWeek($lastMonday - self::WEEK, 10000.0, 9999.0),
+            $this->storedWeek($lastMonday - 2 * self::WEEK, 10000.0, 9999.0),
+            $this->storedWeek($lastMonday - 3 * self::WEEK, 10000.0, 9999.0),
+            $this->storedWeek($lastMonday - 4 * self::WEEK, 10000.0, 9999.0),
+        ];
+
         $this->repository
             ->method('findLatestForAthlete')
             ->with(self::ALLOWED_ATHLETE_ID, 1)
-            ->willReturn([$this->storedWeek($lastMonday, 3000.0)]);
+            ->willReturn([$latestStored]);
         $this->repository
             ->expects($this->once())
             ->method('findBeforeWeek')
             ->with(self::ALLOWED_ATHLETE_ID, $this->isInstanceOf(DateTimeImmutable::class), 4)
-            ->willReturn([ // Newest first, like the repository.
-                $this->storedWeek($lastMonday - self::WEEK, 10000.0),
-                $this->storedWeek($lastMonday - 2 * self::WEEK, 10000.0),
-                $this->storedWeek($lastMonday - 3 * self::WEEK, 10000.0),
-                $this->storedWeek($lastMonday - 4 * self::WEEK, 10000.0),
-            ]);
+            ->willReturn($history);
 
         $this->stravaClient
             ->expects($this->once())
@@ -155,34 +157,27 @@ final class StravaDataProviderTest extends TestCase
                 $this->activity('Run', 6000.0, $this->mondayThisWeek + 3600),
             ]);
 
-        /** @var WeeklyStat[]|null $stored */
-        $stored = null;
-        $this->recorder
-            ->expects($this->once())
-            ->method('record')
-            ->with(self::ALLOWED_ATHLETE_ID, $this->anything())
-            ->willReturnCallback(
-                /** @param WeeklyStat[] $stats */
-                static function (int $athleteId, array $stats) use (&$stored): void {
-                    $stored = $stats;
-                },
-            );
-        $this->recorder->expects($this->never())->method('replaceAll');
+        // Only this week is new; last week is updated in place.
+        $this->entityManager->expects($this->once())->method('persist');
+        $this->entityManager->expects($this->once())->method('flush');
+        $this->repository->expects($this->never())->method('deleteForAthlete');
 
         $stats = $this->provider->refresh(self::ALLOWED_ATHLETE_ID);
 
         // Only last week (completed with its Sunday run) and this week, newest first.
         self::assertCount(2, $stats);
-        self::assertSame(gmdate('Y-m-d', $this->mondayThisWeek), $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(gmdate('Y-m-d', $this->mondayThisWeek), $stats[0]->getWeekStart()->format('Y-m-d'));
         self::assertSame(6000.0, $stats[0]->getTotalDistance());
-        self::assertSame(gmdate('Y-m-d', $lastMonday), $stats[1]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame($latestStored, $stats[1]);
+        self::assertSame(gmdate('Y-m-d', $lastMonday), $stats[1]->getWeekStart()->format('Y-m-d'));
         self::assertSame(8000.0, $stats[1]->getTotalDistance());
 
-        // 5-week averages use the stored weeks before them.
+        // 5-week averages use the stored weeks before them, without mutating the history entities.
         self::assertEqualsWithDelta(9600.0, $stats[1]->getFiveWeekAverage(), 0.001); // (4 * 10000 + 8000) / 5
         self::assertEqualsWithDelta(8800.0, $stats[0]->getFiveWeekAverage(), 0.001); // (3 * 10000 + 8000 + 6000) / 5
-
-        self::assertSame($stats, $stored);
+        foreach ($history as $past) {
+            self::assertSame(9999.0, $past->getFiveWeekAverage());
+        }
     }
 
     public function testResetIsForTheGivenAthlete(): void
@@ -193,7 +188,7 @@ final class StravaDataProviderTest extends TestCase
             ->with(self::OTHER_ALLOWED_ATHLETE_ID)
             ->willReturn($this->validToken());
         $this->stubActivities([]);
-        $this->recorder->expects($this->once())->method('replaceAll')->with(self::OTHER_ALLOWED_ATHLETE_ID);
+        $this->repository->expects($this->once())->method('deleteForAthlete')->with(self::OTHER_ALLOWED_ATHLETE_ID);
 
         $this->provider->reset(self::OTHER_ALLOWED_ATHLETE_ID);
     }
@@ -209,6 +204,8 @@ final class StravaDataProviderTest extends TestCase
             ->method('getAthleteActivities')
             ->with(null, (string) ($this->mondayThisWeek - 1), 1, 200)
             ->willReturn([$this->activity('Run', 5000.0, $this->mondayThisWeek + 3600)]);
+        $this->entityManager->expects($this->never())->method('persist');
+        $this->entityManager->expects($this->once())->method('flush');
 
         $stats = $this->provider->refresh(self::ALLOWED_ATHLETE_ID);
 
@@ -224,11 +221,9 @@ final class StravaDataProviderTest extends TestCase
         $this->repository->expects($this->never())->method('findBeforeWeek');
         $this->stubActivities([$this->activity('Run', 5000.0, $this->mondayThisWeek + 3600)]);
 
-        $this->recorder->expects($this->never())->method('record');
-        $this->recorder
-            ->expects($this->once())
-            ->method('replaceAll')
-            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf($this->resetWeekCount()));
+        $this->repository->expects($this->once())->method('deleteForAthlete')->with(self::ALLOWED_ATHLETE_ID);
+        $this->entityManager->expects($this->exactly($this->resetWeekCount()))->method('persist');
+        $this->entityManager->expects($this->once())->method('flush');
 
         $stats = $this->provider->refresh(self::ALLOWED_ATHLETE_ID);
 
@@ -259,29 +254,26 @@ final class StravaDataProviderTest extends TestCase
                 $this->activity('Run', 5000.0, $this->mondayThisWeek + 3600),
             ]);
 
-        /** @var WeeklyStat[]|null $replaced */
-        $replaced = null;
-        $this->recorder
-            ->expects($this->once())
-            ->method('replaceAll')
-            ->willReturnCallback(
-                /** @param WeeklyStat[] $stats */
-                static function (int $athleteId, array $stats) use (&$replaced): void {
-                    $replaced = $stats;
-                },
-            );
-        $this->recorder->expects($this->never())->method('record');
+        $persisted = [];
+        $this->repository->expects($this->once())->method('deleteForAthlete')->with(self::ALLOWED_ATHLETE_ID);
+        $this->entityManager->expects($this->once())->method('clear');
+        $this->entityManager
+            ->method('persist')
+            ->willReturnCallback(static function (StravaWeeklyStat $stat) use (&$persisted): void {
+                $persisted[] = $stat;
+            });
+        $this->entityManager->expects($this->once())->method('flush');
 
         $stats = $this->provider->reset(self::ALLOWED_ATHLETE_ID);
 
         // Every week from 4 months ago to this week; the history weeks aren't stored.
         self::assertCount($this->resetWeekCount(), $stats);
+        self::assertCount($this->resetWeekCount(), $persisted);
         self::assertSame(5000.0, $stats[0]->getTotalDistance());
         $oldest = $stats[$this->resetWeekCount() - 1];
-        self::assertSame(gmdate('Y-m-d', $resetMonday), $oldest->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(gmdate('Y-m-d', $resetMonday), $oldest->getWeekStart()->format('Y-m-d'));
         self::assertSame(8000.0, $oldest->getTotalDistance());
         self::assertSame(18000.0 / 5, $oldest->getFiveWeekAverage());
-        self::assertSame($stats, $replaced);
     }
 
     public function testResetFollowsStravaPagination(): void
@@ -306,10 +298,9 @@ final class StravaDataProviderTest extends TestCase
         $this->stubValidToken();
         $this->stubActivities([]);
 
-        $this->recorder
-            ->expects($this->once())
-            ->method('replaceAll')
-            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf($this->resetWeekCount()));
+        $this->repository->expects($this->once())->method('deleteForAthlete')->with(self::ALLOWED_ATHLETE_ID);
+        $this->entityManager->expects($this->exactly($this->resetWeekCount()))->method('persist');
+        $this->entityManager->expects($this->once())->method('flush');
 
         $stats = $this->provider->reset(self::ALLOWED_ATHLETE_ID);
 
@@ -336,15 +327,16 @@ final class StravaDataProviderTest extends TestCase
                 $this->activity('Run', 10000.0, $historyMonday + 3600),
                 $this->activity('Run', 4000.0, $oldestMonday - self::WEEK + 3600),
             ]);
-        $this->recorder->expects($this->once())->method('record')->with(self::ALLOWED_ATHLETE_ID, $this->countOf(3));
-        $this->recorder->expects($this->never())->method('replaceAll');
+        $this->entityManager->expects($this->exactly(3))->method('persist');
+        $this->entityManager->expects($this->once())->method('flush');
+        $this->repository->expects($this->never())->method('deleteForAthlete');
 
         $stats = $this->provider->loadOlderWeeks(self::ALLOWED_ATHLETE_ID, 3);
 
         self::assertCount(3, $stats);
-        self::assertSame(gmdate('Y-m-d', $oldestMonday - self::WEEK), $stats[0]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(gmdate('Y-m-d', $oldestMonday - self::WEEK), $stats[0]->getWeekStart()->format('Y-m-d'));
         self::assertSame(5000.0, $stats[0]->getTotalDistance());
-        self::assertSame(gmdate('Y-m-d', $firstMonday), $stats[2]->getFirstDayOfWeek()->format('Y-m-d'));
+        self::assertSame(gmdate('Y-m-d', $firstMonday), $stats[2]->getWeekStart()->format('Y-m-d'));
         self::assertSame(10000.0 / 5, $stats[2]->getFiveWeekAverage());
     }
 
@@ -354,10 +346,9 @@ final class StravaDataProviderTest extends TestCase
         $this->repository->method('findOldestForAthlete')->willReturn(null);
         $this->stubActivities([]);
 
-        $this->recorder
-            ->expects($this->once())
-            ->method('replaceAll')
-            ->with(self::ALLOWED_ATHLETE_ID, $this->countOf($this->resetWeekCount()));
+        $this->repository->expects($this->once())->method('deleteForAthlete')->with(self::ALLOWED_ATHLETE_ID);
+        $this->entityManager->expects($this->exactly($this->resetWeekCount()))->method('persist');
+        $this->entityManager->expects($this->once())->method('flush');
 
         $this->provider->loadOlderWeeks(self::ALLOWED_ATHLETE_ID, 10);
     }
@@ -369,7 +360,7 @@ final class StravaDataProviderTest extends TestCase
         $this->repository->method('findBeforeWeek')->willReturn([]);
         $this->stubActivities([$this->activity('Run', 5000.0, $this->mondayThisWeek + 3600)]);
 
-        $this->recorder->method('record')->willThrowException(new RuntimeException('database is down'));
+        $this->entityManager->method('flush')->willThrowException(new RuntimeException('database is down'));
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('database is down');
@@ -400,7 +391,7 @@ final class StravaDataProviderTest extends TestCase
     {
         $this->tokenManager->method('getValidToken')->willThrowException(new AccessTokenMissing());
         $this->clientProvider->expects($this->never())->method('getAPIClient');
-        $this->recorder->expects($this->never())->method('record');
+        $this->entityManager->expects($this->never())->method('flush');
 
         $this->expectException(AccessTokenMissing::class);
 
@@ -435,10 +426,11 @@ final class StravaDataProviderTest extends TestCase
         $this->tokenManager->method('getValidToken')->willReturn($this->validToken());
     }
 
-    private function storedWeek(int $monday, float $runDistance): StravaWeeklyStat
+    private function storedWeek(int $monday, float $runDistance, float $fiveWeekAverage = 0.0): StravaWeeklyStat
     {
         $stat = new StravaWeeklyStat(self::ALLOWED_ATHLETE_ID, new DateTimeImmutable(gmdate('Y-m-d', $monday)));
-        $stat->update($runDistance, 0.0, [$this->activity('Run', $runDistance, $monday + 3600)]);
+        $stat->replaceActivities([StravaActivityData::fromStrava($this->activity('Run', $runDistance, $monday + 3600))]);
+        $stat->setFiveWeekAverage($fiveWeekAverage);
 
         return $stat;
     }

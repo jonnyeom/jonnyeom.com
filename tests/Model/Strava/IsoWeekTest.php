@@ -47,4 +47,31 @@ final class IsoWeekTest extends TestCase
 
         IsoWeek::date(2025, 53, 'Mon');
     }
+
+    public function testWeekStartOfReturnsTheMondayAtMidnight(): void
+    {
+        self::assertSame('2026-12-21 00:00', IsoWeek::weekStartOf(new DateTimeImmutable('2026-12-21 15:30'))->format('Y-m-d H:i'));
+        self::assertSame('2026-12-21 00:00', IsoWeek::weekStartOf(new DateTimeImmutable('2026-12-27 23:59'))->format('Y-m-d H:i'));
+    }
+
+    public function testParseWeekStart(): void
+    {
+        self::assertSame('2026-11-23', IsoWeek::parseWeekStart('2026-11-23')->format('Y-m-d'));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function invalidWeekStarts(): iterable
+    {
+        yield 'invalid calendar date' => ['2026-02-30'];
+        yield 'not a Monday' => ['2026-11-24'];
+        yield 'wrong format' => ['11/23/2026'];
+    }
+
+    #[DataProvider('invalidWeekStarts')]
+    public function testParseWeekStartRejectsInvalidValues(string $value): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        IsoWeek::parseWeekStart($value);
+    }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Controller;
 
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\IsoWeek;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\WeeklyPlanCsv;
 use App\Service\Strava\WeeklyPlanManager;
@@ -183,7 +184,7 @@ final class StravaPlanApiControllerTest extends WebTestCase
 
     public function testExampleIsACsvDownloadOfTheNextTwoWeeks(): void
     {
-        $currentWeek = WeeklyPlanManager::weekStartOf(new DateTimeImmutable());
+        $currentWeek = IsoWeek::weekStartOf();
 
         $this->client->request('GET', '/api/strava/plans/example.csv');
 

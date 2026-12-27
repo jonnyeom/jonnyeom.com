@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Model\Strava\IsoWeek;
 use App\Service\Strava\AthleteGuard;
-use App\Service\Strava\WeeklyPlanManager;
-use DateTimeImmutable;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -46,6 +45,6 @@ class StravaController extends BaseController
     /** The Monday of the current week, for the chart of both pages (the plan API's currentWeek). */
     private function currentWeek(): string
     {
-        return WeeklyPlanManager::weekStartOf(new DateTimeImmutable())->format('Y-m-d');
+        return IsoWeek::weekStartOf()->format('Y-m-d');
     }
 }

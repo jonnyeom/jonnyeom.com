@@ -13,13 +13,11 @@ use App\Repository\StravaWeeklyPlanRepository;
 use App\Repository\StravaWeeklyStatRepository;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
-use Exception;
 
 use function array_map;
 use function array_slice;
 use function array_sum;
 use function count;
-use function preg_match;
 use function round;
 use function sprintf;
 
@@ -69,37 +67,6 @@ class WeeklyPlanManager
     }
 
     /**
-     * Parses a week start (Y-m-d), which must be a Monday.
-     *
-     * @throws InvalidPlan
-     */
-    public static function parseWeekStart(string $weekStart): DateTimeImmutable
-    {
-        // Checked first: createFromFormat() throws a ValueError on NUL bytes.
-        $valid = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $weekStart) === 1;
-        $date  = $valid ? DateTimeImmutable::createFromFormat('!Y-m-d', $weekStart) : false;
-        if ($date === false || $date->format('Y-m-d') !== $weekStart) {
-            throw new InvalidPlan(sprintf('Invalid week "%s", expected a date as YYYY-MM-DD.', $weekStart));
-        }
-
-        if ($date->format('D') !== 'Mon') {
-            throw new InvalidPlan(sprintf('A week starts on a Monday, %s was given.', $date->format('l Y-m-d')));
-        }
-
-        return $date;
-    }
-
-    /**
-     * The Monday of the week $date is in.
-     *
-     * @throws Exception
-     */
-    public static function weekStartOf(DateTimeImmutable $date): DateTimeImmutable
-    {
-        return $date->modify('monday this week')->setTime(0, 0);
-    }
-
-    /**
      * $weeks consecutive weeks from $from (a Monday), oldest first. Weeks without a plan are
      * included with an empty plan.
      *
@@ -117,7 +84,7 @@ class WeeklyPlanManager
         int $weeks,
         DateTimeImmutable|null $currentWeek = null,
     ): array {
-        $currentWeek ??= self::weekStartOf(new DateTimeImmutable());
+        $currentWeek ??= IsoWeek::weekStartOf();
         // The weeks before $from too, for the averages.
         $first      = $from->modify(sprintf('-%d weeks', self::AVERAGE_WEEKS - 1));
         $weekStarts = [];

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Model\Strava\IsoWeek;
-use App\Model\Strava\WeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use App\Repository\StravaWeeklyStatRepository;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -14,7 +14,6 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
 use function array_key_exists;
-use function count;
 use function round;
 use function usort;
 
@@ -22,8 +21,6 @@ use function usort;
  * What was done in one athlete's ISO week (Monday start), from Strava: the weekly metrics, and a
  * StravaDayStat for each day with activities. The counterpart of StravaWeeklyPlan, addressed the
  * same way (ISO year, week number, day).
- *
- * @phpstan-import-type Activity from WeeklyStat
  */
 #[ORM\Entity(repositoryClass: StravaWeeklyStatRepository::class)]
 #[ORM\Table(name: 'strava_weekly_stat')]
@@ -65,6 +62,9 @@ class StravaWeeklyStat
         #[ORM\Column(type: Types::DATE_IMMUTABLE)]
         private DateTimeImmutable $weekStart,
     ) {
+        IsoWeek::assertMonday($weekStart);
+
+        $this->weekStart  = $weekStart->setTime(0, 0);
         $this->year       = IsoWeek::year($weekStart);
         $this->weekNumber = IsoWeek::weekNumber($weekStart);
         $this->dayStats   = new ArrayCollection();
@@ -72,16 +72,16 @@ class StravaWeeklyStat
     }
 
     /**
-     * Replaces the metrics and the activities. A day keeps its StravaDayStat while it has
-     * activities, so a refresh never adds a second one for the same date.
+     * Replaces the week's activities and recomputes its total relative distance. A day keeps its
+     * StravaDayStat while it has activities, so a refresh never adds a second one for the same date.
      *
-     * @param array<int, Activity> $activities
+     * @param list<StravaActivityData> $activities
      */
-    public function update(float $totalDistance, float $fiveWeekAverage, array $activities = []): void
+    public function replaceActivities(array $activities): void
     {
         $byDate = [];
         foreach ($activities as $activity) {
-            $byDate[(new DateTimeImmutable($activity['start_date_local']))->format('Y-m-d')][] = $activity;
+            $byDate[$activity->dateKey()][] = $activity;
         }
 
         foreach ($this->dayStats as $dayStat) {
@@ -103,25 +103,27 @@ class StravaWeeklyStat
             $dayStat->replaceActivities($dayActivities);
         }
 
-        $this->totalDistance   = $totalDistance;
-        $this->fiveWeekAverage = $fiveWeekAverage;
-        $this->updatedAt       = new DateTimeImmutable();
+        $this->totalDistance = $this->computeTotalDistance();
+        $this->updatedAt     = new DateTimeImmutable();
     }
 
-    /**
-     * The week as a WeeklyStat DTO, rebuilt from the stored activities (no Strava call): for recalculating
-     * the stored weeks, and as the history of the 5-week averages of a refresh.
-     */
-    public function toWeeklyStat(): WeeklyStat
+    /** Recomputes the sport mappings and total relative distance from the stored activities. */
+    public function recalculateTotalDistance(): void
     {
-        $weeklyStat = new WeeklyStat($this->weekStart->format('Y-m-d'));
-        foreach ($this->getActivities() as $activity) {
-            $weeklyStat->addStravaActivity($activity);
+        foreach ($this->dayStats as $dayStat) {
+            foreach ($dayStat->getActivities() as $activity) {
+                $activity->refreshSport();
+            }
         }
 
-        $weeklyStat->setFiveWeekAverage($this->fiveWeekAverage);
+        $this->totalDistance = $this->computeTotalDistance();
+        $this->updatedAt     = new DateTimeImmutable();
+    }
 
-        return $weeklyStat;
+    public function setFiveWeekAverage(float $fiveWeekAverage): void
+    {
+        $this->fiveWeekAverage = $fiveWeekAverage;
+        $this->updatedAt       = new DateTimeImmutable();
     }
 
     public function getId(): int|null
@@ -156,13 +158,13 @@ class StravaWeeklyStat
 
     public function getTotalMiles(): float
     {
-        return round($this->totalDistance / WeeklyStat::METERS_PER_MILE, 1);
+        return round($this->totalDistance / StravaActivityData::METERS_PER_MILE, 1);
     }
 
     /** The five-week average in run-equivalent miles, like getTotalMiles(). */
     public function getFiveWeekAverageMiles(): float
     {
-        return round($this->fiveWeekAverage / WeeklyStat::METERS_PER_MILE, 1);
+        return round($this->fiveWeekAverage / StravaActivityData::METERS_PER_MILE, 1);
     }
 
     public function getFiveWeekAverage(): float
@@ -211,28 +213,29 @@ class StravaWeeklyStat
 
     public function getActivityCount(): int
     {
-        return count($this->getActivities());
-    }
-
-    /**
-     * The week's activities as Strava gives them (distance in meters), in the order they started.
-     *
-     * @return list<Activity>
-     */
-    public function getActivities(): array
-    {
-        $activities = [];
-        foreach ($this->getDayStats() as $dayStat) {
-            foreach ($dayStat->getActivities() as $activity) {
-                $activities[] = $activity->toStrava();
-            }
+        $count = 0;
+        foreach ($this->dayStats as $dayStat) {
+            $count += $dayStat->getActivityCount();
         }
 
-        return $activities;
+        return $count;
     }
 
     public function getUpdatedAt(): DateTimeImmutable
     {
         return $this->updatedAt;
+    }
+
+    /** Total relative (run-equivalent) distance across the week's activities, in meters. */
+    private function computeTotalDistance(): float
+    {
+        $miles = 0.0;
+        foreach ($this->dayStats as $dayStat) {
+            foreach ($dayStat->getActivities() as $activity) {
+                $miles += $activity->getRelativeMiles();
+            }
+        }
+
+        return round($miles * StravaActivityData::METERS_PER_MILE, 2);
     }
 }

@@ -7,6 +7,7 @@ namespace App\Tests\Entity;
 use App\Entity\StravaToken;
 use App\Entity\StravaWeeklyPlan;
 use App\Entity\StravaWeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use League\OAuth2\Client\Token\AccessToken;
@@ -34,9 +35,10 @@ final class UnchangedEntitiesDatabaseTest extends KernelTestCase
         try {
             $monday = new DateTimeImmutable('2035-01-01');
             $stat   = new StravaWeeklyStat(self::ATHLETE_ID, $monday);
-            $stat->update(1.5, 2.5, [
-                ['id' => 12345678901, 'sport_type' => 'VirtualRide', 'distance' => 5012.3, 'start_date_local' => '2035-01-02T07:30:00Z'],
+            $stat->replaceActivities([
+                StravaActivityData::fromStrava(['id' => 12345678901, 'sport_type' => 'VirtualRide', 'distance' => 5012.3, 'start_date_local' => '2035-01-02T07:30:00Z']),
             ]);
+            $stat->setFiveWeekAverage(2.5);
             $plan = new StravaWeeklyPlan(self::ATHLETE_ID, $monday);
             $plan->update(['Tue' => ['Bike' => 20.5]], null, ['Tue' => 'FTP ride']);
 

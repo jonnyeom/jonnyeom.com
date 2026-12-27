@@ -6,7 +6,7 @@ namespace App\Tests\Service\Strava;
 
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
-use App\Model\Strava\WeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use App\Repository\StravaWeeklyPlanRepository;
 use App\Service\Strava\WeeklyPlanCsv;
 use App\Service\Strava\WeeklyPlanManager;
@@ -62,7 +62,8 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->manager->save(self::OTHER_ATHLETE_ID, $week, ['Mon' => ['Run' => 9]], null);
 
         $stat = new StravaWeeklyStat(self::ATHLETE_ID, $week);
-        $stat->update(16093.4, 8046.7);
+        $stat->replaceActivities([new StravaActivityData(null, 'Run', 10.0, new DateTimeImmutable('2026-11-23T08:00:00Z'))]);
+        $stat->setFiveWeekAverage(5.0 * StravaActivityData::METERS_PER_MILE);
         $this->entityManager->persist($stat);
         $this->entityManager->flush();
         $this->entityManager->clear();
@@ -183,7 +184,8 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         $this->manager->save(self::ATHLETE_ID, new DateTimeImmutable('2026-11-23'), ['Mon' => ['Run' => 5]], 'Easy');
 
         $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
-        $stat->update(16093.4, 8046.7);
+        $stat->replaceActivities([new StravaActivityData(null, 'Run', 10.0, new DateTimeImmutable('2026-11-16T08:00:00Z'))]);
+        $stat->setFiveWeekAverage(5.0 * StravaActivityData::METERS_PER_MILE);
         $this->entityManager->persist($stat);
         $this->entityManager->flush();
         $this->entityManager->clear();
@@ -254,7 +256,8 @@ final class WeeklyPlanManagerTest extends KernelTestCase
     {
         foreach (['2026-11-23' => 10, '2026-12-07' => 20, '2026-12-14' => 30] as $weekStart => $miles) {
             $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable($weekStart));
-            $stat->update($miles * WeeklyStat::METERS_PER_MILE, 15 * WeeklyStat::METERS_PER_MILE);
+            $stat->replaceActivities([new StravaActivityData(null, 'Run', (float) $miles, new DateTimeImmutable($weekStart . 'T08:00:00Z'))]);
+            $stat->setFiveWeekAverage(15 * StravaActivityData::METERS_PER_MILE);
             $this->entityManager->persist($stat);
         }
 
@@ -373,18 +376,10 @@ final class WeeklyPlanManagerTest extends KernelTestCase
         self::assertNull($this->repository->findOneByAthleteAndIsoWeek(self::ATHLETE_ID, 2027, 1));
     }
 
-    public function testParseWeekStart(): void
-    {
-        self::assertSame('2026-11-23', WeeklyPlanManager::parseWeekStart('2026-11-23')->format('Y-m-d'));
-
-        $this->expectException(InvalidPlan::class);
-        WeeklyPlanManager::parseWeekStart('2026-02-30');
-    }
-
     private function stat(string $weekStart, float $miles): void
     {
         $stat = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable($weekStart));
-        $stat->update($miles * WeeklyStat::METERS_PER_MILE, 0.0);
+        $stat->replaceActivities([new StravaActivityData(null, 'Run', $miles, new DateTimeImmutable($weekStart . 'T08:00:00Z'))]);
         $this->entityManager->persist($stat);
         $this->entityManager->flush();
     }

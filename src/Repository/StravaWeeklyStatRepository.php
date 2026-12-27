@@ -100,10 +100,10 @@ class StravaWeeklyStatRepository extends ServiceEntityRepository
             ->execute();
     }
 
-    /** @return StravaWeeklyStat[] oldest first */
+    /** @return list<StravaWeeklyStat> oldest first */
     public function findAllForAthlete(int $athleteId): array
     {
-        /** @var StravaWeeklyStat[] $results */
+        /** @var list<StravaWeeklyStat> $results */
         $results = $this->createWithDays()
             ->andWhere('s.athleteId = :athleteId')
             ->setParameter('athleteId', $athleteId)

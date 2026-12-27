@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Tests\Command;
 
 use App\Command\StravaRefreshStatsCommand;
+use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\AccessTokenMissing;
-use App\Model\Strava\WeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
+use DateTimeImmutable;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -28,15 +30,17 @@ final class StravaRefreshStatsCommandTest extends TestCase
 
     public function testRefreshesTheLatestWeek(): void
     {
-        $thisWeek = new WeeklyStat('2026-11-23');
-        $thisWeek->addStravaActivity(['sport_type' => 'Run', 'distance' => 16093.4, 'start_date_local' => '2026-11-23T08:00:00Z']);
+        $thisWeek = new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-23'));
+        $thisWeek->replaceActivities([
+            StravaActivityData::fromStrava(['sport_type' => 'Run', 'distance' => 16093.4, 'start_date_local' => '2026-11-23T08:00:00Z']),
+        ]);
         $thisWeek->setFiveWeekAverage(8046.7);
 
         $this->stravaDataProvider
             ->expects($this->once())
             ->method('refresh')
             ->with(12345)
-            ->willReturn([$thisWeek, new WeeklyStat('2026-11-16')]);
+            ->willReturn([$thisWeek, new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-16'))]);
 
         $tester = $this->runCommand('12345');
 
@@ -71,7 +75,10 @@ final class StravaRefreshStatsCommandTest extends TestCase
         $this->stravaDataProvider
             ->expects($this->exactly(2))
             ->method('refresh')
-            ->willReturnMap([[12345, [new WeeklyStat('2026-11-23')]], [67890, [new WeeklyStat('2026-11-23')]]]);
+            ->willReturnMap([
+                [12345, [new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-23'))]],
+                [67890, [new StravaWeeklyStat(67890, new DateTimeImmutable('2026-11-23'))]],
+            ]);
 
         $tester = $this->runCommand('12345,67890');
 
@@ -86,7 +93,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
             ->method('refresh')
             ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
                 ? throw new AccessTokenMissing()
-                : [new WeeklyStat('2026-11-23')]);
+                : [new StravaWeeklyStat($athleteId, new DateTimeImmutable('2026-11-23'))]);
 
         $tester = $this->runCommand('12345,67890');
 
@@ -102,7 +109,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
             ->method('refresh')
             ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
                 ? throw new IdentityProviderException('Bad Request', 400, [])
-                : [new WeeklyStat('2026-11-23')]);
+                : [new StravaWeeklyStat($athleteId, new DateTimeImmutable('2026-11-23'))]);
 
         $tester = $this->runCommand('12345,67890');
 
@@ -118,7 +125,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
             ->method('refresh')
             ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
                 ? throw new RuntimeException('[401] Authorization Error')
-                : [new WeeklyStat('2026-11-23')]);
+                : [new StravaWeeklyStat($athleteId, new DateTimeImmutable('2026-11-23'))]);
 
         $tester = $this->runCommand('12345,67890');
 

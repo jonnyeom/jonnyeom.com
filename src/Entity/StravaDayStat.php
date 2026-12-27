@@ -6,7 +6,7 @@ namespace App\Entity;
 
 use App\Enum\SportType;
 use App\Model\Strava\IsoWeek;
-use App\Model\Strava\WeeklyStat;
+use App\Model\Strava\StravaActivityData;
 use DateTimeImmutable;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -15,14 +15,13 @@ use Doctrine\ORM\Mapping as ORM;
 
 use function array_keys;
 use function array_map;
+use function count;
 use function round;
 use function usort;
 
 /**
  * What was done on one day of a StravaWeeklyStat: its Strava activities. The counterpart of a
  * StravaDayPlan. Only days with activities have a row.
- *
- * @phpstan-import-type Activity from WeeklyStat
  */
 #[ORM\Entity]
 #[ORM\Table(name: 'strava_day_stat')]
@@ -50,21 +49,33 @@ class StravaDayStat
     }
 
     /**
-     * Replaces the day's activities. Unchanged ones are left as they are, so a refresh or a
-     * recalculation doesn't rewrite the rows of the whole history.
+     * Replaces the day's activities. Unchanged ones are left as they are, so a refresh doesn't
+     * rewrite rows that didn't change.
      *
-     * @param list<Activity> $activities in the order they started, like getActivities()
+     * @param list<StravaActivityData> $activities
      */
     public function replaceActivities(array $activities): void
     {
-        $stored = array_map(static fn (StravaActivity $activity): array => $activity->toStrava(), $this->getActivities());
-        if ($stored === $activities) {
-            return;
+        usort($activities, static fn (StravaActivityData $a, StravaActivityData $b): int => $a->startDateLocal <=> $b->startDateLocal);
+
+        $stored = $this->getActivities();
+        if (count($stored) === count($activities)) {
+            $same = true;
+            foreach ($stored as $index => $activity) {
+                if (! $activity->matches($activities[$index])) {
+                    $same = false;
+                    break;
+                }
+            }
+
+            if ($same) {
+                return;
+            }
         }
 
         $this->activities->clear();
         foreach ($activities as $activity) {
-            $this->activities->add(StravaActivity::fromStrava($this, $activity));
+            $this->activities->add(StravaActivity::fromData($this, $activity));
         }
     }
 
@@ -98,12 +109,17 @@ class StravaDayStat
         return $activities;
     }
 
+    public function getActivityCount(): int
+    {
+        return $this->activities->count();
+    }
+
     /** Total relative (run-equivalent) miles of the day, like StravaWeeklyStat::getTotalMiles(). */
     public function getTotalMiles(): float
     {
         $miles = 0.0;
         foreach ($this->activities as $activity) {
-            $miles += $activity->getSport()?->relativeDistance($activity->getMiles()) ?? 0.0;
+            $miles += $activity->getRelativeMiles();
         }
 
         return round($miles, 1);

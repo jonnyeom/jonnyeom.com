@@ -7,6 +7,8 @@ namespace App\Tests\Mcp;
 use App\Entity\StravaWeeklyPlan;
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\IsoWeek;
+use App\Model\Strava\StravaActivityData;
 use App\Repository\StravaWeeklyPlanRepository;
 use App\Repository\StravaWeeklyStatRepository;
 use App\Service\Strava\WeeklyPlanManager;
@@ -188,7 +190,7 @@ final class PlanToolsTest extends WebTestCase
         $this->planManager
             ->expects($this->once())
             ->method('getProgress')
-            ->with(12345, WeeklyPlanManager::weekStartOf(new DateTimeImmutable()))
+            ->with(12345, IsoWeek::weekStartOf())
             ->willReturn($progress);
 
         self::assertSame($progress, $this->callTool('get-progress', []));
@@ -555,16 +557,17 @@ final class PlanToolsTest extends WebTestCase
     private static function stat(): StravaWeeklyStat
     {
         $stat = new StravaWeeklyStat(12345, new DateTimeImmutable('2026-12-14'));
-        $stat->update(7.9 * 1609.34, 20 * 1609.34, [
-            ['id' => 1, 'sport_type' => 'Run', 'distance' => 5 * 1609.34, 'start_date_local' => '2026-12-15T07:00:00Z'],
-            [
+        $stat->replaceActivities([
+            StravaActivityData::fromStrava(['id' => 1, 'sport_type' => 'Run', 'distance' => 5 * 1609.34, 'start_date_local' => '2026-12-15T07:00:00Z']),
+            StravaActivityData::fromStrava([
                 'id' => 2,
                 'sport_type' => 'VirtualRide',
                 'distance' => 10 * 1609.34,
                 'start_date_local' => '2026-12-15T18:00:00Z',
-            ],
-            ['id' => 3, 'sport_type' => 'Walk', 'distance' => 1609.34, 'start_date_local' => '2026-12-15T20:00:00Z'],
+            ]),
+            StravaActivityData::fromStrava(['id' => 3, 'sport_type' => 'Walk', 'distance' => 1609.34, 'start_date_local' => '2026-12-15T20:00:00Z']),
         ]);
+        $stat->setFiveWeekAverage(20 * 1609.34);
 
         return $stat;
     }

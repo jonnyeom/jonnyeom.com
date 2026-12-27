@@ -6,6 +6,7 @@ namespace App\Tests\Twig\Components;
 
 use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\AccessTokenMissing;
+use App\Model\Strava\StravaActivityData;
 use App\Repository\StravaWeeklyStatRepository;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
@@ -178,12 +179,13 @@ final class WeeklyStatsTableTest extends WebTestCase
     public function testADayShowsItsRelativeMilesAndTheWeekItsTotals(): void
     {
         // Tue: a 5 mile run and a 10 mile ride (/ 3.5); a walk is listed but doesn't count.
-        $week = $this->weekWithActivities('2026-11-16', ['Tue' => ['Run']]);
-        $week->update(7.9 * 1609.34, 20 * 1609.34, [
-            ...$week->getActivities(),
-            ['sport_type' => 'Ride', 'distance' => 10 * 1609.34, 'start_date_local' => '2026-11-17T18:00:00Z'],
-            ['sport_type' => 'Walk', 'distance' => 1609.34, 'start_date_local' => '2026-11-17T20:00:00Z'],
+        $week = new StravaWeeklyStat(self::ATHLETE_ID, new DateTimeImmutable('2026-11-16'));
+        $week->replaceActivities([
+            StravaActivityData::fromStrava(['sport_type' => 'Run', 'distance' => 5 * 1609.34, 'start_date_local' => '2026-11-17T08:00:00Z']),
+            StravaActivityData::fromStrava(['sport_type' => 'Ride', 'distance' => 10 * 1609.34, 'start_date_local' => '2026-11-17T18:00:00Z']),
+            StravaActivityData::fromStrava(['sport_type' => 'Walk', 'distance' => 1609.34, 'start_date_local' => '2026-11-17T20:00:00Z']),
         ]);
+        $week->setFiveWeekAverage(20 * 1609.34);
         $this->repository->method('findLatestForAthlete')->willReturn([$week]);
 
         $crawler = $this->component()->render()->crawler();
@@ -552,16 +554,16 @@ final class WeeklyStatsTableTest extends WebTestCase
         foreach ($days as $day => $sports) {
             $date = $start->modify($day === 'Mon' ? '+0 days' : 'next ' . $day);
             foreach ($sports as $sport) {
-                $activities[] = [
+                $activities[] = StravaActivityData::fromStrava([
                     'sport_type' => $sport,
                     'distance' => 5 * 1609.34,
                     'start_date_local' => $date->format('Y-m-d') . 'T08:00:00Z',
-                ];
+                ]);
             }
         }
 
         $week = new StravaWeeklyStat(self::ATHLETE_ID, $start);
-        $week->update(0.0, 0.0, $activities);
+        $week->replaceActivities($activities);
 
         return $week;
     }

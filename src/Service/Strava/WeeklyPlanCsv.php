@@ -7,7 +7,9 @@ namespace App\Service\Strava;
 use App\Entity\StravaWeeklyPlan;
 use App\Enum\SportType;
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\IsoWeek;
 use DateTimeImmutable;
+use InvalidArgumentException;
 
 use function array_filter;
 use function array_key_exists;
@@ -216,7 +218,11 @@ class WeeklyPlanCsv
             $value = sprintf('%04d-%02d-%02d', $match[1], $match[2], $match[3]);
         }
 
-        return WeeklyPlanManager::parseWeekStart($value);
+        try {
+            return IsoWeek::parseWeekStart($value);
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidPlan($e->getMessage(), 0, $e);
+        }
     }
 
     /** @return list<string> "Mon Run", "Mon Bike", ... "Sun Tennis" */

@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Tests\Command;
 
 use App\Command\StravaRecalculateStatsCommand;
-use App\Model\Strava\WeeklyStat;
+use App\Entity\StravaWeeklyStat;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
+use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -21,8 +22,8 @@ final class StravaRecalculateStatsCommandTest extends TestCase
             ->expects($this->exactly(2))
             ->method('recalculateStoredStats')
             ->willReturnMap([
-                [12345, [new WeeklyStat('2026-11-23'), new WeeklyStat('2026-11-16')]],
-                [67890, [new WeeklyStat('2026-11-23')]],
+                [12345, [new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-23')), new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-16'))]],
+                [67890, [new StravaWeeklyStat(67890, new DateTimeImmutable('2026-11-23'))]],
             ]);
 
         $tester = new CommandTester(new StravaRecalculateStatsCommand($stravaDataProvider, new AthleteGuard('12345,67890')));

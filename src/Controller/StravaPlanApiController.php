@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Exception\Strava\InvalidPlan;
+use App\Model\Strava\IsoWeek;
 use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\WeeklyPlanCsv;
 use App\Service\Strava\WeeklyPlanManager;
 use DateTimeImmutable;
+use InvalidArgumentException;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -65,12 +67,12 @@ class StravaPlanApiController extends AbstractController
 
         try {
             $from = $this->fromParameter($request);
-        } catch (InvalidPlan $e) {
+        } catch (InvalidArgumentException $e) {
             return $this->error($e->getMessage(), Response::HTTP_BAD_REQUEST);
         }
 
         return $this->json([
-            'currentWeek' => WeeklyPlanManager::weekStartOf(new DateTimeImmutable())->format('Y-m-d'),
+            'currentWeek' => IsoWeek::weekStartOf()->format('Y-m-d'),
             'weeks' => $this->planManager->getWeeks($athleteId, $from, $this->weeksParameter($request)),
         ]);
     }
@@ -86,7 +88,7 @@ class StravaPlanApiController extends AbstractController
 
         try {
             $from = $this->fromParameter($request);
-        } catch (InvalidPlan $e) {
+        } catch (InvalidArgumentException $e) {
             return $this->error($e->getMessage(), Response::HTTP_BAD_REQUEST);
         }
 
@@ -103,7 +105,7 @@ class StravaPlanApiController extends AbstractController
     #[Route('/example.csv', name: 'example', methods: ['GET'], format: 'csv')]
     public function example(): Response
     {
-        $firstWeek = WeeklyPlanManager::weekStartOf(new DateTimeImmutable())->modify('+1 week');
+        $firstWeek = IsoWeek::weekStartOf()->modify('+1 week');
 
         return $this->csvDownload($this->planCsv->example($firstWeek), 'strava-plan-example.csv');
     }
@@ -150,14 +152,14 @@ class StravaPlanApiController extends AbstractController
         try {
             return $this->json($this->planManager->save(
                 $athleteId,
-                WeeklyPlanManager::parseWeekStart($weekStart),
+                IsoWeek::parseWeekStart($weekStart),
                 $days,
                 $notes,
                 $dayNotes,
                 $name,
                 $dayNames,
             ));
-        } catch (InvalidPlan $e) {
+        } catch (InvalidPlan | InvalidArgumentException $e) {
             return $this->error($e->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
     }
@@ -200,15 +202,15 @@ class StravaPlanApiController extends AbstractController
     /**
      * The `from` query parameter (a Monday), by default 4 weeks before the current week.
      *
-     * @throws InvalidPlan
+     * @throws InvalidArgumentException
      */
     private function fromParameter(Request $request): DateTimeImmutable
     {
         if ($request->query->has('from')) {
-            return WeeklyPlanManager::parseWeekStart($request->query->getString('from'));
+            return IsoWeek::parseWeekStart($request->query->getString('from'));
         }
 
-        return WeeklyPlanManager::weekStartOf(new DateTimeImmutable())->modify('-' . self::DEFAULT_PAST_WEEKS . ' weeks');
+        return IsoWeek::weekStartOf()->modify('-' . self::DEFAULT_PAST_WEEKS . ' weeks');
     }
 
     private function weeksParameter(Request $request): int

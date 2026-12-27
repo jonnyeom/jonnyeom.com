@@ -15,7 +15,6 @@ class ClientProvider
 {
     private readonly Factory $factory;
     private OAuth|null $oauthClient = null;
-    private Client|null $apiClient  = null;
 
     public function __construct(
         private readonly string $clientId,
@@ -40,11 +39,7 @@ class ClientProvider
 
     public function getAPIClient(string $accessToken): Client
     {
-        if (! $this->apiClient instanceof Client) {
-            $this->apiClient = $this->factory->getAPIClient($accessToken);
-        }
-
-        return $this->apiClient;
+        return $this->factory->getAPIClient($accessToken);
     }
 
     /** @throws IdentityProviderException */

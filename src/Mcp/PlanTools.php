@@ -171,7 +171,7 @@ final readonly class PlanTools
     {
         return $this->planManager->getProgress(
             $this->athleteId(),
-            WeeklyPlanManager::weekStartOf(new DateTimeImmutable()),
+            IsoWeek::weekStartOf(),
         );
     }
 

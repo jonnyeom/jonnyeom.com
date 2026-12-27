@@ -10,6 +10,7 @@ use InvalidArgumentException;
 
 use function array_search;
 use function implode;
+use function preg_match;
 use function sprintf;
 
 /**
@@ -39,6 +40,39 @@ final class IsoWeek
         }
 
         return $date;
+    }
+
+    /** The Monday (00:00) of the week $date is in. */
+    public static function weekStartOf(DateTimeInterface $date = new DateTimeImmutable()): DateTimeImmutable
+    {
+        return DateTimeImmutable::createFromInterface($date)->modify('monday this week')->setTime(0, 0);
+    }
+
+    /**
+     * Parses a week start (Y-m-d), which must be a Monday.
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function parseWeekStart(string $weekStart): DateTimeImmutable
+    {
+        // Checked first: createFromFormat() throws a ValueError on NUL bytes.
+        $valid = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $weekStart) === 1;
+        $date  = $valid ? DateTimeImmutable::createFromFormat('!Y-m-d', $weekStart) : false;
+        if ($date === false || $date->format('Y-m-d') !== $weekStart) {
+            throw new InvalidArgumentException(sprintf('Invalid week "%s", expected a date as YYYY-MM-DD.', $weekStart));
+        }
+
+        self::assertMonday($date);
+
+        return $date;
+    }
+
+    /** @throws InvalidArgumentException when $date is not a Monday. */
+    public static function assertMonday(DateTimeInterface $date): void
+    {
+        if ($date->format('D') !== 'Mon') {
+            throw new InvalidArgumentException(sprintf('A week starts on a Monday, %s was given.', $date->format('l Y-m-d')));
+        }
     }
 
     public static function year(DateTimeInterface $date): int
