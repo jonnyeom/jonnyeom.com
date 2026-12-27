@@ -159,6 +159,12 @@ class StravaWeeklyStat
         return round($this->totalDistance / WeeklyStat::METERS_PER_MILE, 1);
     }
 
+    /** The five-week average in run-equivalent miles, like getTotalMiles(). */
+    public function getFiveWeekAverageMiles(): float
+    {
+        return round($this->fiveWeekAverage / WeeklyStat::METERS_PER_MILE, 1);
+    }
+
     public function getFiveWeekAverage(): float
     {
         return $this->fiveWeekAverage;

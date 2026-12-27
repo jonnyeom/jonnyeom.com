@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Tests\Mcp;
 
 use App\Entity\StravaWeeklyPlan;
+use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\InvalidPlan;
 use App\Repository\StravaWeeklyPlanRepository;
+use App\Repository\StravaWeeklyStatRepository;
 use App\Service\Strava\WeeklyPlanManager;
 use DateTimeImmutable;
 use Jose\Component\KeyManagement\JWKFactory;
@@ -33,6 +35,8 @@ final class PlanToolsTest extends WebTestCase
 
     private WeeklyPlanManager&MockObject $planManager;
 
+    private StravaWeeklyStatRepository&MockObject $statRepository;
+
     protected function setUp(): void
     {
         $this->client = self::createClient();
@@ -42,6 +46,8 @@ final class PlanToolsTest extends WebTestCase
         self::getContainer()->set(StravaWeeklyPlanRepository::class, $this->planRepository);
         $this->planManager = $this->createMock(WeeklyPlanManager::class);
         self::getContainer()->set(WeeklyPlanManager::class, $this->planManager);
+        $this->statRepository = $this->createMock(StravaWeeklyStatRepository::class);
+        self::getContainer()->set(StravaWeeklyStatRepository::class, $this->statRepository);
     }
 
     public function testWithoutATokenTheClientIsToldWhereToGetOne(): void
@@ -63,7 +69,7 @@ final class PlanToolsTest extends WebTestCase
         $metadata = json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame('http://localhost/mcp', $metadata['resource']);
         self::assertSame([FakeAuthorizationServer::ISSUER], $metadata['authorization_servers']);
-        self::assertSame(['plan:read', 'plan:write'], $metadata['scopes_supported']);
+        self::assertSame(['plan:read', 'plan:write', 'stats:read'], $metadata['scopes_supported']);
     }
 
     /** @return iterable<string, array{string}> */
@@ -313,13 +319,65 @@ final class PlanToolsTest extends WebTestCase
             token: self::writeToken(),
         );
 
-        self::assertSame([
-            'year' => 2026,
-            'week' => 52,
-            'weekStart' => '2026-12-21',
-            'name' => 'FTP build phase 2 week 1',
-            'notes' => 'Recovery week',
-        ], $week);
+        self::assertSame('2026-12-21', $week['weekStart']);
+        self::assertSame('FTP build phase 2 week 1', $week['name']);
+        self::assertSame('Recovery week', $week['notes']);
+        self::assertCount(7, $week['days']);
+    }
+
+    public function testUpdateWeekPlanChangesSeveralDaysAndKeepsTheOthers(): void
+    {
+        $this->planRepository
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 52)
+            ->willReturn(self::plan());
+        $this->planManager
+            ->expects($this->once())
+            ->method('save')
+            // Mon added; Tue: Bike removed (0), Run added, name cleared; Thu as it was.
+            ->with(
+                12345,
+                new DateTimeImmutable('2026-12-21'),
+                ['Tue' => ['Bike' => 0, 'Run' => 6], 'Thu' => ['Run' => 5.0], 'Mon' => ['Swim' => 1]],
+                'Taper',
+                ['Tue' => 'FTP ride: 6-8 x 5 min', 'Mon' => 'Easy 1 mile'],
+                'FTP build phase 1 week 4',
+                ['Tue' => '', 'Mon' => 'Swim'],
+            )
+            ->willReturn(['notes' => 'Taper'] + self::savedWeek(
+                ['Mon' => ['Swim' => 1.0], 'Tue' => ['Run' => 6.0], 'Thu' => ['Run' => 5.0]],
+                ['Mon' => 'Easy 1 mile', 'Tue' => 'FTP ride: 6-8 x 5 min'],
+                ['Mon' => 'Swim'],
+            ));
+
+        $week = $this->callTool(
+            'update-week-plan',
+            [
+                'year' => 2026,
+                'week' => 52,
+                'notes' => 'Taper',
+                'days' => [
+                    'Mon' => ['sports' => ['Swim' => 1], 'name' => 'Swim', 'notes' => 'Easy 1 mile'],
+                    'Tue' => ['sports' => ['Run' => 6, 'Bike' => 0], 'name' => ''],
+                ],
+            ],
+            token: self::writeToken(),
+        );
+
+        self::assertSame('Taper', $week['notes']);
+        self::assertSame(
+            [
+                'day' => 'Mon',
+                'date' => '2026-12-21',
+                'name' => 'Swim',
+                'sports' => ['Swim' => 1],
+                'notes' => 'Easy 1 mile',
+            ],
+            $week['days'][0],
+        );
+        self::assertSame(['Run' => 6], $week['days'][1]['sports']);
+        self::assertNull($week['days'][1]['name']);
+        self::assertSame(['Run' => 5], $week['days'][3]['sports']);
     }
 
     public function testUpdateWeekPlanNeedsThePlanWriteScope(): void
@@ -386,6 +444,129 @@ final class PlanToolsTest extends WebTestCase
 
         self::assertTrue($result['isError']);
         self::assertSame('Run miles on Tue must be between 0 and 300.', $result['content'][0]['text']);
+    }
+
+    public function testGetWeekStatsIsTheAthletesOwnWeek(): void
+    {
+        $this->statRepository
+            ->expects($this->once())
+            ->method('findOneByAthleteAndIsoWeek')
+            ->with(12345, 2026, 51)
+            ->willReturn(self::stat());
+
+        $week = $this->callTool('get-week-stats', ['year' => 2026, 'week' => 51], token: self::statsToken());
+
+        self::assertSame('2026-12-14', $week['weekStart']);
+        self::assertTrue($week['loaded']);
+        self::assertEqualsWithDelta(7.9, $week['totalMiles'], 0.001);
+        self::assertEqualsWithDelta(20.0, $week['fiveWeekAverage'], 0.001);
+        self::assertCount(7, $week['days']);
+        self::assertSame([], $week['days'][0]['activities']);
+        self::assertSame('Tue', $week['days'][1]['day']);
+        // 5 run + 10 bike / 3.5
+        self::assertEqualsWithDelta(7.9, $week['days'][1]['totalMiles'], 0.001);
+        self::assertEqualsWithDelta(5.0, $week['days'][1]['sports']['Run'], 0.001);
+        self::assertEqualsWithDelta(10.0, $week['days'][1]['sports']['Bike'], 0.001);
+        self::assertCount(3, $week['days'][1]['activities']);
+        self::assertSame('Run', $week['days'][1]['activities'][0]['sport']);
+        self::assertSame('2026-12-15T07:00', $week['days'][1]['activities'][0]['start']);
+        self::assertSame('VirtualRide', $week['days'][1]['activities'][1]['sportType']);
+        self::assertSame('Bike', $week['days'][1]['activities'][1]['sport']);
+        // a walk: listed, not counted
+        self::assertNull($week['days'][1]['activities'][2]['sport']);
+    }
+
+    public function testGetWeekStatsOfAWeekNotLoaded(): void
+    {
+        $this->statRepository->method('findOneByAthleteAndIsoWeek')->willReturn(null);
+
+        $week = $this->callTool('get-week-stats', ['year' => 2026, 'week' => 52], token: self::statsToken());
+
+        self::assertFalse($week['loaded']);
+        self::assertNull($week['totalMiles']);
+        self::assertNull($week['fiveWeekAverage']);
+        self::assertSame([], $week['days'][6]['sports']);
+    }
+
+    public function testGetDayStats(): void
+    {
+        $this->statRepository->method('findOneByAthleteAndIsoWeek')->willReturn(self::stat());
+
+        $day = $this->callTool(
+            'get-day-stats',
+            ['year' => 2026, 'week' => 51, 'day' => 'Tue'],
+            token: self::statsToken(),
+        );
+
+        self::assertSame(2026, $day['year']);
+        self::assertTrue($day['loaded']);
+        self::assertSame('2026-12-15', $day['date']);
+        self::assertCount(3, $day['activities']);
+    }
+
+    public function testGetDayStatsOfAWeekNotLoaded(): void
+    {
+        $this->statRepository->method('findOneByAthleteAndIsoWeek')->willReturn(null);
+
+        $day = $this->callTool(
+            'get-day-stats',
+            ['year' => 2026, 'week' => 52, 'day' => 'Sun'],
+            token: self::statsToken(),
+        );
+
+        self::assertFalse($day['loaded']);
+        self::assertSame('2026-12-27', $day['date']);
+        self::assertSame([], $day['activities']);
+    }
+
+    public function testUpdateWeekPlanRejectsAnUnknownDay(): void
+    {
+        $this->planManager->expects($this->never())->method('save');
+
+        $token = self::writeToken();
+        $this->rpc('initialize', self::initializeParams(), token: $token);
+        $sessionId = (string) $this->client->getResponse()->headers->get('Mcp-Session-Id');
+        $this->rpc('notifications/initialized', token: $token, sessionId: $sessionId, id: null);
+        $response = $this->rpc('tools/call', [
+            'name' => 'update-week-plan',
+            'arguments' => ['year' => 2026, 'week' => 52, 'days' => ['Funday' => ['sports' => ['Run' => 3]]]],
+        ], $token, $sessionId);
+
+        // The input schema: only Mon..Sun.
+        self::assertSame(-32602, $response['error']['code']);
+    }
+
+    public function testGetWeekStatsNeedsTheStatsReadScope(): void
+    {
+        $this->statRepository->expects($this->never())->method('findOneByAthleteAndIsoWeek');
+
+        $result = $this->callTool('get-week-stats', ['year' => 2026, 'week' => 51], structured: false);
+
+        self::assertTrue($result['isError']);
+        self::assertSame('Reading the stats needs the stats:read scope.', $result['content'][0]['text']);
+    }
+
+    private static function statsToken(): string
+    {
+        return FakeAuthorizationServer::token(['scope' => 'plan:read stats:read']);
+    }
+
+    /** Week 51 of 2026: on Tue a 5 mile run, a 10 mile virtual ride and a walk. */
+    private static function stat(): StravaWeeklyStat
+    {
+        $stat = new StravaWeeklyStat(12345, new DateTimeImmutable('2026-12-14'));
+        $stat->update(7.9 * 1609.34, 20 * 1609.34, [
+            ['id' => 1, 'sport_type' => 'Run', 'distance' => 5 * 1609.34, 'start_date_local' => '2026-12-15T07:00:00Z'],
+            [
+                'id' => 2,
+                'sport_type' => 'VirtualRide',
+                'distance' => 10 * 1609.34,
+                'start_date_local' => '2026-12-15T18:00:00Z',
+            ],
+            ['id' => 3, 'sport_type' => 'Walk', 'distance' => 1609.34, 'start_date_local' => '2026-12-15T20:00:00Z'],
+        ]);
+
+        return $stat;
     }
 
     private static function writeToken(): string

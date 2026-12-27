@@ -26,7 +26,7 @@ use function array_merge;
 /**
  * MCP tools to read and update the training plan of the athlete the access token is for, by ISO year,
  * ISO week number and day (Mon..Sun). Planned distances are miles of the sport itself (e.g. 20 miles of
- * biking). Reading needs the plan:read scope (security.yaml), updating plan:write too.
+ * biking). Reading needs the plan:read scope (security.yaml), updating plan:write too. The stats: StatTools.
  *
  * @phpstan-type DayPlanView array{day: string, date: string, name: string|null, sports: object, notes: string|null}
  * @phpstan-type WeekEdit array{
@@ -47,6 +47,30 @@ final readonly class PlanTools
         SportType::Bike->value => ['type' => 'number', 'minimum' => 0, 'maximum' => StravaDayPlan::MAX_MILES],
         SportType::Swim->value => ['type' => 'number', 'minimum' => 0, 'maximum' => StravaDayPlan::MAX_MILES],
         SportType::Tennis->value => ['type' => 'number', 'minimum' => 0, 'maximum' => StravaDayPlan::MAX_MILES],
+    ];
+
+    /** One day's changes, for the input schema of update-week-plan: like update-day-plan's arguments. */
+    private const array DAY_EDIT_SCHEMA = [
+        'type' => 'object',
+        'properties' => [
+            'sports' => [
+                'type' => 'object',
+                'description' => 'Planned miles by sport to set, e.g. {"Run": 6, "Bike": 0}: 0 removes the sport',
+                'properties' => self::SPORTS_SCHEMA,
+                'additionalProperties' => false,
+            ],
+            'name' => [
+                'type' => 'string',
+                'description' => 'The day\'s name, e.g. "FTP Ride 1hr & Legs"; an empty string removes it',
+                'maxLength' => StravaDayPlan::MAX_NAME_LENGTH,
+            ],
+            'notes' => [
+                'type' => 'string',
+                'description' => 'The day\'s notes, e.g. the workout; an empty string removes them',
+                'maxLength' => StravaDayPlan::MAX_NOTES_LENGTH,
+            ],
+        ],
+        'additionalProperties' => false,
     ];
 
     public function __construct(
@@ -201,43 +225,37 @@ final readonly class PlanTools
         string|null $name = null,
     ): array {
         self::date($year, $week, $day);
-        $saved = $this->editWeek($year, $week, static function (array $edit) use ($day, $sports, $notes, $name): array {
-            if ($sports !== null) {
-                $edit['days'][$day] = array_merge($edit['days'][$day] ?? [], $sports);
-            }
+        $saved = $this->editWeek(
+            $year,
+            $week,
+            static fn (array $edit): array => self::editDay($edit, $day, $sports, $notes, $name),
+        );
 
-            if ($notes !== null) {
-                $edit['dayNotes'][$day] = $notes;
-            }
-
-            if ($name !== null) {
-                $edit['dayNames'][$day] = $name;
-            }
-
-            return $edit;
-        });
-
-        return [
-            'year' => $year,
-            'week' => $week,
-            'day' => $day,
-            'date' => self::date($year, $week, $day)->format('Y-m-d'),
-            'name' => $saved['dayNames'][$day] ?? null,
-            'sports' => (object) ($saved['days'][$day] ?? []),
-            'notes' => $saved['dayNotes'][$day] ?? null,
-        ];
+        return ['year' => $year, 'week' => $week] + self::savedDayView($saved, $year, $week, $day);
     }
 
     /**
-     * @return array{year: int, week: int, weekStart: string, name: string|null, notes: string|null}
+     * @param array<mixed>|null $days
+     *
+     * @return array{
+     *     year: int,
+     *     week: int,
+     *     weekStart: string,
+     *     name: string|null,
+     *     notes: string|null,
+     *     days: list<DayPlanView>,
+     * }
      *
      * @throws ToolCallException
      */
     #[McpTool(
         name: 'update-week-plan',
-        description: 'Updates the name (e.g. "FTP build phase 1 week 4") and notes of an ISO week\'s training '
-            . 'plan and returns them as saved. An empty string removes one, left out it stays. The days are '
-            . 'unchanged (see update-day-plan).',
+        description: 'Updates an ISO week\'s training plan in one call and returns the whole week as saved. '
+            . 'name (e.g. "FTP build phase 1 week 4") and notes replace the week\'s; an empty string removes '
+            . 'one, left out it stays. days changes several days at once, keyed by day (Mon..Sun), each like '
+            . 'update-day-plan: sports sets the planned miles of the sports given (miles of the sport itself; 0 '
+            . 'removes one, sports left out stay), name and notes replace the day\'s (an empty string removes '
+            . 'them). Days left out are unchanged.',
         annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true),
     )]
     public function updateWeekPlan(
@@ -255,11 +273,39 @@ final readonly class PlanTools
             maxLength: StravaWeeklyPlan::MAX_NOTES_LENGTH,
         )]
         string|null $notes = null,
+        #[Schema(definition: [
+            'type' => 'object',
+            'description' => 'Changes by day, e.g. {"Mon": {"sports": {"Run": 5}, "name": "Easy run"}, '
+                . '"Tue": {"sports": {"Bike": 20}}}',
+            'properties' => [
+                'Mon' => self::DAY_EDIT_SCHEMA,
+                'Tue' => self::DAY_EDIT_SCHEMA,
+                'Wed' => self::DAY_EDIT_SCHEMA,
+                'Thu' => self::DAY_EDIT_SCHEMA,
+                'Fri' => self::DAY_EDIT_SCHEMA,
+                'Sat' => self::DAY_EDIT_SCHEMA,
+                'Sun' => self::DAY_EDIT_SCHEMA,
+            ],
+            'additionalProperties' => false,
+        ])]
+        array|null $days = null,
     ): array {
-        $saved = $this->editWeek($year, $week, static fn (array $edit): array => [
-            'name' => $name ?? $edit['name'],
-            'notes' => $notes ?? $edit['notes'],
-        ] + $edit);
+        // The input schema is validated first: only days Mon..Sun, each with the types above.
+        $saved = $this->editWeek($year, $week, static function (array $edit) use ($name, $notes, $days): array {
+            $edit['name']  = $name ?? $edit['name'];
+            $edit['notes'] = $notes ?? $edit['notes'];
+            foreach ($days ?? [] as $day => $dayEdit) {
+                $edit = self::editDay(
+                    $edit,
+                    (string) $day,
+                    $dayEdit['sports'] ?? null,
+                    $dayEdit['notes'] ?? null,
+                    $dayEdit['name'] ?? null,
+                );
+            }
+
+            return $edit;
+        });
 
         return [
             'year' => $year,
@@ -267,7 +313,60 @@ final readonly class PlanTools
             'weekStart' => $saved['weekStart'],
             'name' => $saved['name'],
             'notes' => $saved['notes'],
+            'days' => array_map(
+                static fn (string $day): array => self::savedDayView($saved, $year, $week, $day),
+                IsoWeek::DAYS,
+            ),
         ];
+    }
+
+    /**
+     * A day of the week as saved, like dayView().
+     *
+     * @param WeekPlanView $saved
+     *
+     * @return DayPlanView
+     */
+    private static function savedDayView(array $saved, int $year, int $week, string $day): array
+    {
+        return [
+            'day' => $day,
+            'date' => self::date($year, $week, $day)->format('Y-m-d'),
+            'name' => $saved['dayNames'][$day] ?? null,
+            'sports' => (object) ($saved['days'][$day] ?? []),
+            'notes' => $saved['dayNotes'][$day] ?? null,
+        ];
+    }
+
+    /**
+     * One day's changes: the sports given are set (0 removes one), the others stay; a name or notes
+     * given replace the day's.
+     *
+     * @param WeekEdit          $edit
+     * @param array<mixed>|null $sports
+     *
+     * @return WeekEdit
+     */
+    private static function editDay(
+        array $edit,
+        string $day,
+        array|null $sports,
+        string|null $notes,
+        string|null $name,
+    ): array {
+        if ($sports !== null) {
+            $edit['days'][$day] = array_merge($edit['days'][$day] ?? [], $sports);
+        }
+
+        if ($notes !== null) {
+            $edit['dayNotes'][$day] = $notes;
+        }
+
+        if ($name !== null) {
+            $edit['dayNames'][$day] = $name;
+        }
+
+        return $edit;
     }
 
     /**
