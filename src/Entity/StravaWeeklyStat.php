@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
-use App\Model\Strava\DailyStat;
 use App\Model\Strava\IsoWeek;
 use App\Model\Strava\WeeklyStat;
 use App\Repository\StravaWeeklyStatRepository;
@@ -24,7 +23,7 @@ use function usort;
  * StravaDayStat for each day with activities. The counterpart of StravaWeeklyPlan, addressed the
  * same way (ISO year, week number, day).
  *
- * @phpstan-import-type Activity from DailyStat
+ * @phpstan-import-type Activity from WeeklyStat
  */
 #[ORM\Entity(repositoryClass: StravaWeeklyStatRepository::class)]
 #[ORM\Table(name: 'strava_weekly_stat')]
@@ -110,7 +109,8 @@ class StravaWeeklyStat
     }
 
     /**
-     * Rebuilds the display model from the stored activities (no Strava call).
+     * The week as a WeeklyStat DTO, rebuilt from the stored activities (no Strava call): for recalculating
+     * the stored weeks, and as the history of the 5-week averages of a refresh.
      */
     public function toWeeklyStat(): WeeklyStat
     {

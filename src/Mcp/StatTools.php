@@ -6,7 +6,6 @@ namespace App\Mcp;
 
 use App\Entity\StravaActivity;
 use App\Entity\StravaWeeklyStat;
-use App\Enum\SportType;
 use App\Model\Strava\IsoWeek;
 use App\Repository\StravaWeeklyStatRepository;
 use App\Security\McpAthlete;
@@ -144,7 +143,7 @@ final readonly class StatTools
         return [
             'day' => $day,
             'date' => self::date($year, $week, $day)->format('Y-m-d'),
-            'totalMiles' => self::totalMiles($sports),
+            'totalMiles' => $dayStat?->getTotalMiles() ?? 0.0,
             // miles by sport, e.g. {"Bike": 20.4}: an object even when empty
             'sports' => (object) $sports,
             'activities' => array_map(
@@ -159,21 +158,6 @@ final readonly class StatTools
                 $dayStat?->getActivities() ?? [],
             ),
         ];
-    }
-
-    /**
-     * Run-equivalent miles of a day's miles by sport.
-     *
-     * @param array<string, float> $sports
-     */
-    private static function totalMiles(array $sports): float
-    {
-        $miles = 0.0;
-        foreach ($sports as $sport => $sportMiles) {
-            $miles += SportType::from($sport)->relativeDistance($sportMiles);
-        }
-
-        return round($miles, 1);
     }
 
     /** @throws ToolCallException for an unknown day or a week the year doesn't have. */

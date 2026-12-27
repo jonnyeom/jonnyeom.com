@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Twig\Components;
 
+use App\Entity\StravaWeeklyStat;
 use App\Exception\Strava\AccessTokenMissing;
-use App\Model\Strava\WeeklyStat;
+use App\Repository\StravaWeeklyStatRepository;
+use App\Service\Strava\AthleteGuard;
 use App\Service\Strava\StravaDataProvider;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\UX\LiveComponent\Attribute\AsLiveComponent;
 use Symfony\UX\LiveComponent\Attribute\LiveAction;
 use Symfony\UX\LiveComponent\Attribute\LiveProp;
@@ -20,6 +23,10 @@ use Throwable;
 
 use function count;
 
+/**
+ * The stats page's table: the stored weeks of the connected athlete (read from the database), with the
+ * Refresh, Reset and "Load more" actions that load them from Strava (StravaDataProvider).
+ */
 #[AsLiveComponent]
 class WeeklyStatsTable extends AbstractController
 {
@@ -37,7 +44,7 @@ class WeeklyStatsTable extends AbstractController
 
     private string|null $error = null;
 
-    /** @var array<int, WeeklyStat>|null */
+    /** @var list<StravaWeeklyStat>|null newest first */
     private array|null $weeklyStatsCache = null;
 
     private bool $loaded = false;
@@ -53,6 +60,9 @@ class WeeklyStatsTable extends AbstractController
 
     public function __construct(
         private readonly StravaDataProvider $stravaDataProvider,
+        private readonly StravaWeeklyStatRepository $weeklyStatRepository,
+        private readonly AthleteGuard $athleteGuard,
+        private readonly RequestStack $requestStack,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -70,16 +80,14 @@ class WeeklyStatsTable extends AbstractController
             return null;
         }
 
-        try {
-            $this->stravaDataProvider->loadOlderWeeks($missing);
-        } catch (Throwable $e) {
-            return $this->handleStravaActionError($e);
-        }
+        $redirect = $this->onStrava(
+            fn (int $athleteId): array => $this->stravaDataProvider->loadOlderWeeks($athleteId, $missing),
+        );
 
         // The re-render reads the stored weeks again, now with the loaded ones.
         $this->loaded = false;
 
-        return null;
+        return $redirect;
     }
 
     /**
@@ -89,15 +97,11 @@ class WeeklyStatsTable extends AbstractController
     #[LiveAction]
     public function refresh(): RedirectResponse|null
     {
-        try {
-            $this->stravaDataProvider->refresh();
+        return $this->onStrava(function (int $athleteId): void {
+            $this->stravaDataProvider->refresh($athleteId);
             $this->notice = 'Updated with fresh Strava data';
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
-        } catch (Throwable $e) {
-            return $this->handleStravaActionError($e);
-        }
-
-        return null;
+        });
     }
 
     /**
@@ -106,15 +110,11 @@ class WeeklyStatsTable extends AbstractController
     #[LiveAction]
     public function reset(): RedirectResponse|null
     {
-        try {
-            $this->stravaDataProvider->reset();
+        return $this->onStrava(function (int $athleteId): void {
+            $this->stravaDataProvider->reset($athleteId);
             $this->wasReset = true;
             $this->dispatchBrowserEvent(self::REFRESHED_EVENT);
-        } catch (Throwable $e) {
-            return $this->handleStravaActionError($e);
-        }
-
-        return null;
+        });
     }
 
     public function wasReset(): bool
@@ -129,7 +129,7 @@ class WeeklyStatsTable extends AbstractController
         return $this->error === null ? $this->notice : null;
     }
 
-    /** @return array<int, WeeklyStat> */
+    /** @return list<StravaWeeklyStat> newest first */
     public function getWeeklyStats(): array
     {
         $this->load();
@@ -157,12 +157,59 @@ class WeeklyStatsTable extends AbstractController
 
         $this->loaded = true;
 
+        // The stats are private. Without a session cookie, none is started.
+        $request   = $this->requestStack->getCurrentRequest();
+        $athleteId = $request === null ? null : $this->athleteGuard->getConnectedAthleteIdFromRequest($request);
+        if ($athleteId === null) {
+            $this->error            = 'No access token. Please connect to Strava.';
+            $this->weeklyStatsCache = [];
+
+            return;
+        }
+
         try {
             // Read from the database only; Strava is called on refresh().
-            $this->weeklyStatsCache = $this->stravaDataProvider->getStoredWeeklyStats($this->visibleWeeks);
+            $this->weeklyStatsCache = $this->weeklyStatRepository
+                ->findLatestForAthlete($athleteId, $this->visibleWeeks);
         } catch (Throwable $e) {
-            $this->handleError($e);
+            $this->logger->error('Strava stats error: ' . $e->getMessage(), ['exception' => $e]);
+            $this->error            = 'Application error: ' . $e->getMessage();
+            $this->weeklyStatsCache = [];
         }
+    }
+
+    /**
+     * Runs a Strava action for the connected athlete. Not connected (or no longer allowed), without a
+     * stored token or with a token Strava rejects: the session is disconnected, so the connect page offers
+     * a new login instead of redirecting back.
+     *
+     * @param callable(int): mixed $action called with the athlete ID
+     */
+    private function onStrava(callable $action): RedirectResponse|null
+    {
+        $session   = $this->requestStack->getSession();
+        $athleteId = $this->athleteGuard->getConnectedAthleteId($session);
+        if ($athleteId === null) {
+            $this->athleteGuard->disconnect($session);
+
+            return $this->handleStravaActionError(new AccessTokenMissing());
+        }
+
+        // The session is locked until it's saved (PdoSessionHandler), and the Strava calls that follow can
+        // take long: save it now, so the athlete's other requests (e.g. the Plan page) don't wait for them.
+        $session->save();
+
+        try {
+            $action($athleteId);
+        } catch (Throwable $e) {
+            if ($e instanceof AccessTokenMissing || $e instanceof IdentityProviderException) {
+                $this->athleteGuard->disconnect($session);
+            }
+
+            return $this->handleStravaActionError($e);
+        }
+
+        return null;
     }
 
     /**
@@ -188,22 +235,5 @@ class WeeklyStatsTable extends AbstractController
         $this->actionError = 'Could not update the stats. Try again later.';
 
         return null;
-    }
-
-    private function handleError(Throwable $e): void
-    {
-        // Not connected is expected; token refresh failures are logged by StravaTokenManager.
-        if (! $e instanceof AccessTokenMissing && ! $e instanceof IdentityProviderException) {
-            $this->logger->error('Strava stats error: ' . $e->getMessage(), ['exception' => $e]);
-        }
-
-        $this->error = match (true) {
-            $e instanceof AccessTokenMissing => 'No access token. Please connect to Strava.',
-            $e instanceof IdentityProviderException => 'Strava access error: ' . $e->getMessage(),
-            default => 'Application error: ' . $e->getMessage(),
-        };
-
-        $this->weeklyStatsCache = [];
-        $this->loaded           = true;
     }
 }

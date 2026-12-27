@@ -6,42 +6,32 @@ namespace App\Model\Strava;
 
 use App\Enum\SportType;
 use App\Exception\Strava\InvalidStat;
-use ArrayIterator;
-use DateTime;
 use DateTimeImmutable;
-use DateTimeInterface;
-use Exception;
-use IteratorAggregate;
-use Traversable;
 
-use function array_map;
-use function array_sum;
 use function count;
 use function round;
 use function sprintf;
 
 /**
- * @phpstan-import-type Activity from DailyStat
- * @implements IteratorAggregate<string, DailyStat>
+ * DTO of one ISO week (Monday start) of Strava activities, while StravaDataProvider groups and totals them;
+ * WeeklyStatRecorder then stores it as a StravaWeeklyStat, which is what the pages read.
+ *
+ * @phpstan-type Activity array{id?: int, sport_type: string, distance: float, start_date_local: string}
  */
-class WeeklyStat implements IteratorAggregate
+class WeeklyStat
 {
     /** Strava distances are in meters; the pages show miles. */
     public const float METERS_PER_MILE = 1609.34;
 
-    /** @var DailyStat[] $stats */
-    private array $stats;
+    private readonly DateTimeImmutable $firstDayOfWeek;
 
-    private readonly DateTimeInterface $firstDayOfWeek;
+    /** @var list<Activity> reduced to what the stats need */
+    private array $activities = [];
 
-    /**
-     * Total weekly relative distance, in meters.
-     */
+    /** Total weekly relative (run-equivalent) distance, in meters. */
     private float $totalDistance = 0;
 
-    /**
-     * 5 week distance Average, in meters.
-     */
+    /** 5-week average of the relative distance, in meters. */
     private float $fiveWeekAverage = 0;
 
     /** @throws InvalidStat */
@@ -54,35 +44,30 @@ class WeeklyStat implements IteratorAggregate
                 $this->firstDayOfWeek->format('l'),
             ));
         }
-
-        $this->stats = [
-            'Mon' => new DailyStat(),
-            'Tue' => new DailyStat(),
-            'Wed' => new DailyStat(),
-            'Thu' => new DailyStat(),
-            'Fri' => new DailyStat(),
-            'Sat' => new DailyStat(),
-            'Sun' => new DailyStat(),
-        ];
     }
 
     /**
-     * @param Activity $activity
+     * Adds an activity as Strava gives it (distance in meters). Other sport types (e.g. walks) are kept but
+     * don't count towards the distance.
      *
-     * @throws Exception
+     * @param array<string, mixed> $activity with at least sport_type, distance and start_date_local
      */
     public function addStravaActivity(array $activity): void
     {
-        $date = new DateTime($activity['start_date_local']);
-        $this->stats[$date->format('D')]->addActivity($activity);
+        $reduced = [
+            'sport_type' => (string) $activity['sport_type'],
+            'distance' => (float) $activity['distance'],
+            'start_date_local' => (string) $activity['start_date_local'],
+        ];
 
-        // Other sport types are listed but don't count towards the weekly distance.
-        $sportType = SportType::fromStrava($activity['sport_type']);
+        $this->activities[] = isset($activity['id']) ? ['id' => (int) $activity['id']] + $reduced : $reduced;
+
+        $sportType = SportType::fromStrava($reduced['sport_type']);
         if ($sportType === null) {
             return;
         }
 
-        $this->totalDistance += $sportType->relativeDistance((float) $activity['distance']);
+        $this->totalDistance += $sportType->relativeDistance($reduced['distance']);
     }
 
     public function getTotalDistance(): float
@@ -90,9 +75,7 @@ class WeeklyStat implements IteratorAggregate
         return $this->totalDistance;
     }
 
-    /**
-     * Gets total Relative Miles for the week.
-     */
+    /** Total relative miles of the week. */
     public function getTotalMiles(): float
     {
         return round($this->totalDistance / self::METERS_PER_MILE, 1);
@@ -103,62 +86,30 @@ class WeeklyStat implements IteratorAggregate
         return $this->fiveWeekAverage;
     }
 
+    /** The 5-week average in relative miles. */
+    public function getFiveWeekAverageMiles(): float
+    {
+        return round($this->fiveWeekAverage / self::METERS_PER_MILE, 1);
+    }
+
     public function setFiveWeekAverage(float $fiveWeekAverage): void
     {
         $this->fiveWeekAverage = $fiveWeekAverage;
     }
 
-    public function getDate(): string
-    {
-        return $this->firstDayOfWeek->format('n.d');
-    }
-
     public function getFirstDayOfWeek(): DateTimeImmutable
     {
-        return DateTimeImmutable::createFromInterface($this->firstDayOfWeek);
+        return $this->firstDayOfWeek;
     }
 
-    /**
-     * Relative distance per day, in meters, keyed by day (Mon..Sun).
-     *
-     * @return array<string, float>
-     */
-    public function getDailyDistances(): array
-    {
-        return array_map(static fn (DailyStat $stat): float => $stat->getDistance(), $this->stats);
-    }
-
-    /**
-     * All activities of the week, reduced to the fields needed to rebuild the stats.
-     *
-     * @return array<int, Activity>
-     */
+    /** @return list<Activity> in the order they were added */
     public function getActivities(): array
     {
-        $activities = [];
-        foreach ($this->stats as $dailyStat) {
-            foreach ($dailyStat->getActivities() as $activity) {
-                $reduced = [
-                    'sport_type' => $activity['sport_type'],
-                    'distance' => (float) $activity['distance'],
-                    'start_date_local' => $activity['start_date_local'],
-                ];
-
-                $activities[] = isset($activity['id']) ? ['id' => (int) $activity['id']] + $reduced : $reduced;
-            }
-        }
-
-        return $activities;
+        return $this->activities;
     }
 
     public function getActivityCount(): int
     {
-        return array_sum(array_map(static fn (DailyStat $stat): int => count($stat->getActivities()), $this->stats));
-    }
-
-    /** @return ArrayIterator<string, DailyStat> */
-    public function getIterator(): Traversable
-    {
-        return new ArrayIterator($this->stats);
+        return count($this->activities);
     }
 }

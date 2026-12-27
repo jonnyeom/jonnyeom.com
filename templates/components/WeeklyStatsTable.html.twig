@@ -1,5 +1,5 @@
 <div {{ attributes }}>
-    {% set metersPerMile = constant('App\\Model\\Strava\\WeeklyStat::METERS_PER_MILE') %}
+    {% set days = constant('App\\Model\\Strava\\IsoWeek::DAYS') %}
     {% if this.error %}
         <div class="notification is-danger">{{ this.error }}</div>
     {% else %}
@@ -75,41 +75,42 @@
                     {% set lastRows = loop.revindex <= 2 and loop.length > 2 %}
                     {% set row = loop.index %}
                     <tr>
-                        <th>{{ weeklyStat.date }}</th>
-                        {% for day, dailyStat in weeklyStat %}
+                        <th>{{ weeklyStat.weekStart|date('n.d') }}</th>
+                        {% for day in days %}
+                            {% set dayStat = weeklyStat.dayStat(day) %}
                             <td>
-                                {% if dailyStat.miles > 0 %}
+                                {% if dayStat and dayStat.totalMiles > 0 %}
                                     {# Tap (or hover, several activities): the activities of the day. On phones the icons go under the miles. #}
                                     {% set menuId = 'strava-day-' ~ row ~ '-' ~ day %}
                                     <div
-                                        class="dropdown strava-day{{ dailyStat.activities|length > 1 ? ' strava-day--several' }}{{ loop.index > 4 ? ' is-right' }}{{ lastRows ? ' is-up' }}"
+                                        class="dropdown strava-day{{ dayStat.activities|length > 1 ? ' strava-day--several' }}{{ loop.index > 4 ? ' is-right' }}{{ lastRows ? ' is-up' }}"
                                         data-controller="dropdown"
                                         data-action="click->dropdown#toggle click@window->dropdown#closeOutside keydown.esc@window->dropdown#close"
                                     >
                                         <button type="button" class="dropdown-trigger strava-day__trigger" aria-expanded="false" aria-controls="{{ menuId }}" data-dropdown-target="button">
                                             <span class="icon-text is-flex-wrap-nowrap">
-                                                <span>{{ dailyStat.miles }}</span>
-                                                {% for sport_icon in dailyStat.activitiesIcons %}
+                                                <span>{{ dayStat.totalMiles }}</span>
+                                                {% for sport in dayStat.sportTypes %}
                                                     <span class="icon is-hidden-mobile">
-                                                        <i class="fas fa-{{ sport_icon }}"></i>
+                                                        <i class="fas fa-{{ sport.icon }}"></i>
                                                     </span>
                                                 {% endfor %}
                                             </span>
                                             <span class="strava-day-icons is-hidden-tablet">
-                                                {% for sport_icon in dailyStat.activitiesIcons %}
-                                                    <i class="fas fa-{{ sport_icon }}"></i>
+                                                {% for sport in dayStat.sportTypes %}
+                                                    <i class="fas fa-{{ sport.icon }}"></i>
                                                 {% endfor %}
                                             </span>
                                         </button>
                                         <div class="dropdown-menu" id="{{ menuId }}">
                                             <div class="dropdown-content has-text-left">
-                                                {% for activity in dailyStat.activities %}
+                                                {% for activity in dayStat.activities %}
                                                     <div class="dropdown-item is-flex is-align-items-center is-flex-wrap-nowrap">
                                                         <span class="icon">
-                                                            <i class="fas fa-{{ dailyStat.getSportIcon(activity.sport_type) ?? 'circle-question' }}"></i>
+                                                            <i class="fas fa-{{ activity.sport.icon ?? 'circle-question' }}"></i>
                                                         </span>
-                                                        <span class="ml-1">{{ (activity.distance/metersPerMile)|round(1) }} mi</span>
-                                                        <span class="ml-2 has-text-grey is-size-7">{{ dailyStat.getSportLabel(activity.sport_type) }}</span>
+                                                        <span class="ml-1">{{ activity.miles|round(1) }} mi</span>
+                                                        <span class="ml-2 has-text-grey is-size-7">{{ activity.sportLabel }}</span>
                                                     </div>
                                                 {% endfor %}
                                             </div>
@@ -121,12 +122,12 @@
                         <td><b>{{ weeklyStat.totalMiles }}<span class="is-hidden-mobile">{{ ' mi' }}</span></b></td>
                         <td>
                             {% if not loop.first and date('D') != 'Sun' %}<b>{% endif %}
-                                {{ (weeklyStat.fiveWeekAverage/metersPerMile)|round(1) }}<span class="is-hidden-mobile">{{ ' mi' }}</span>
+                                {{ weeklyStat.fiveWeekAverageMiles }}<span class="is-hidden-mobile">{{ ' mi' }}</span>
                             {% if not loop.first and date('D') != 'Sun' %}</b>{% endif %}
                         </td>
                         <td>
                             {% if not loop.last %}
-                                {{ ((weeklyStats[loop.index0].fiveWeekAverage - weeklyStats[loop.index].fiveWeekAverage)/metersPerMile)|round(1) }}
+                                {{ (weeklyStat.fiveWeekAverageMiles - weeklyStats[loop.index].fiveWeekAverageMiles)|round(1) }}
                             {% endif %}
                         </td>
                     </tr>

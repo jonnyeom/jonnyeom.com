@@ -138,7 +138,7 @@ final class StravaWeeklyStatTest extends TestCase
         self::assertSame(['Bike' => 15.53], $stat->getDayStat('Tue')?->getSports());
     }
 
-    public function testToWeeklyStatRebuildsTheDisplayModelFromStoredActivities(): void
+    public function testToWeeklyStatRebuildsTheDtoFromStoredActivities(): void
     {
         $stat = new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-16'));
         $stat->update(9000.0, 7000.0, [
@@ -152,8 +152,6 @@ final class StravaWeeklyStatTest extends TestCase
         self::assertSame(9000.0, $weeklyStat->getTotalDistance()); // 5000 + 1000 * 4 (swim weighting)
         self::assertSame(7000.0, $weeklyStat->getFiveWeekAverage());
         self::assertSame(2, $weeklyStat->getActivityCount());
-        self::assertSame(5000.0, $weeklyStat->getDailyDistances()['Mon']);
-        self::assertSame(4000.0, $weeklyStat->getDailyDistances()['Wed']);
     }
 
     public function testToWeeklyStatCountsRidesAsBiking(): void
@@ -166,7 +164,6 @@ final class StravaWeeklyStatTest extends TestCase
         $weeklyStat = $stat->toWeeklyStat();
 
         self::assertSame(10000.0, $weeklyStat->getTotalDistance()); // 35000 / 3.5 (bike weighting)
-        self::assertSame(10000.0, $weeklyStat->getDailyDistances()['Mon']);
     }
 
     public function testToWeeklyStatWithoutActivitiesIsAnEmptyWeek(): void
@@ -186,6 +183,25 @@ final class StravaWeeklyStatTest extends TestCase
 
         $stat->update(5000.0, 0.0);
         self::assertSame(3.1, $stat->getTotalMiles());
+    }
+
+    public function testADayHasItsRelativeMilesAndSports(): void
+    {
+        $stat = new StravaWeeklyStat(12345, new DateTimeImmutable('2026-11-16'));
+        $stat->update(0.0, 0.0, [
+            ['sport_type' => 'VirtualRide', 'distance' => 10 * 1609.34, 'start_date_local' => '2026-11-17T18:00:00Z'],
+            ['sport_type' => 'Run', 'distance' => 5 * 1609.34, 'start_date_local' => '2026-11-17T07:00:00Z'],
+            ['sport_type' => 'Walk', 'distance' => 1609.34, 'start_date_local' => '2026-11-17T20:00:00Z'],
+        ]);
+        $tuesday = $stat->getDayStat('Tue');
+
+        self::assertNotNull($tuesday);
+        self::assertSame(7.9, $tuesday->getTotalMiles()); // 5 + 10 / 3.5; the walk doesn't count
+        self::assertSame([SportType::Run, SportType::Bike], $tuesday->getSportTypes());
+        self::assertSame(['Run', 'Ride', 'Walk'], array_map(
+            static fn (StravaActivity $activity): string => $activity->getSportLabel(),
+            $tuesday->getActivities(),
+        ));
     }
 
     public function testAPlanDayAndAStatDayCompareTheSameWay(): void

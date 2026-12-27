@@ -34,7 +34,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
 
         $this->stravaDataProvider
             ->expects($this->once())
-            ->method('refreshLatestStats')
+            ->method('refresh')
             ->with(12345)
             ->willReturn([$thisWeek, new WeeklyStat('2026-11-16')]);
 
@@ -48,7 +48,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
 
     public function testNoActivities(): void
     {
-        $this->stravaDataProvider->method('refreshLatestStats')->willReturn([]);
+        $this->stravaDataProvider->method('refresh')->willReturn([]);
 
         $tester = $this->runCommand('12345');
 
@@ -58,7 +58,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
 
     public function testFailsWithoutAthleteId(): void
     {
-        $this->stravaDataProvider->expects($this->never())->method('refreshLatestStats');
+        $this->stravaDataProvider->expects($this->never())->method('refresh');
 
         $tester = $this->runCommand('');
 
@@ -70,7 +70,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
     {
         $this->stravaDataProvider
             ->expects($this->exactly(2))
-            ->method('refreshLatestStats')
+            ->method('refresh')
             ->willReturnMap([[12345, [new WeeklyStat('2026-11-23')]], [67890, [new WeeklyStat('2026-11-23')]]]);
 
         $tester = $this->runCommand('12345,67890');
@@ -83,7 +83,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
     public function testSkipsAnAthleteWhoNeverConnected(): void
     {
         $this->stravaDataProvider
-            ->method('refreshLatestStats')
+            ->method('refresh')
             ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
                 ? throw new AccessTokenMissing()
                 : [new WeeklyStat('2026-11-23')]);
@@ -99,7 +99,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
     {
         $this->stravaDataProvider
             ->expects($this->exactly(2))
-            ->method('refreshLatestStats')
+            ->method('refresh')
             ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
                 ? throw new IdentityProviderException('Bad Request', 400, [])
                 : [new WeeklyStat('2026-11-23')]);
@@ -115,7 +115,7 @@ final class StravaRefreshStatsCommandTest extends TestCase
     {
         $this->stravaDataProvider
             ->expects($this->exactly(2))
-            ->method('refreshLatestStats')
+            ->method('refresh')
             ->willReturnCallback(static fn (int $athleteId): array => $athleteId === 12345
                 ? throw new RuntimeException('[401] Authorization Error')
                 : [new WeeklyStat('2026-11-23')]);

@@ -7,11 +7,14 @@ namespace App\Tests\Model\Strava;
 use App\Exception\Strava\InvalidStat;
 use App\Model\Strava\WeeklyStat;
 use DateTime;
+use Generator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use function date;
 use function strtotime;
 
+/** @phpstan-import-type Activity from WeeklyStat */
 class WeeklyStatTest extends TestCase
 {
     use UseSampleWeeklyActivities;
@@ -43,10 +46,43 @@ class WeeklyStatTest extends TestCase
         $weeklyStat->addStravaActivity($activities[0]);
         $weeklyStat->addStravaActivity($activities[1]);
 
-        $this->assertCount(7, $weeklyStat);
+        $this->assertSame(2, $weeklyStat->getActivityCount());
         $this->assertSame(15000.0, $weeklyStat->getTotalDistance());
         $this->assertSame(9.3, $weeklyStat->getTotalMiles());
-        $this->assertSame('1.01', $weeklyStat->getDate());
+    }
+
+    /** @param Activity $activity */
+    #[DataProvider('provideDifferentActivities')]
+    public function testEachSportCountsItsRelativeDistance(array $activity, float $distance, float $miles): void
+    {
+        $weeklyStat = new WeeklyStat('2026-11-16');
+        $weeklyStat->addStravaActivity($activity);
+
+        $this->assertSame($distance, $weeklyStat->getTotalDistance());
+        $this->assertSame($miles, $weeklyStat->getTotalMiles());
+    }
+
+    public static function provideDifferentActivities(): Generator
+    {
+        $activities = self::getSampleWeeklyActivities();
+
+        yield '5k run' => [$activities[0], 5000.0, 3.1];
+        yield '10k run' => [$activities[1], 10000.0, 6.2];
+        yield '2mi tennis' => [$activities[2], 6437.4, 4.0];
+        yield '1mi swim' => [$activities[3], 6492.24, 4.0];
+    }
+
+    public function testOtherSportsAreKeptButDontCount(): void
+    {
+        $weeklyStat = new WeeklyStat('2026-11-16');
+        $weeklyStat->addStravaActivity([
+            'sport_type' => 'Walk',
+            'distance' => 3000.0,
+            'start_date_local' => '2026-11-16T08:00:00Z',
+        ]);
+
+        $this->assertSame(1, $weeklyStat->getActivityCount());
+        $this->assertSame(0.0, $weeklyStat->getTotalDistance());
     }
 
     public function testActivitiesKeepWhatTheStatsNeedWithStravasId(): void
