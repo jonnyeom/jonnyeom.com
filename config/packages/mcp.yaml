@@ -3,9 +3,10 @@ mcp:
         default:
             name: 'jonnyeom.com'
             instructions: >-
-                Reads and updates the athlete's training plan by ISO year, ISO week number and day (Mon..Sun).
-                Planned distances are miles of the sport itself (e.g. 20 miles of biking). get-progress gives the
-                actual and planned weekly totals around the current week, in run-equivalent miles.
+                Reads and updates the athlete's training plan, and reads what they did (their Strava stats), by
+                ISO year, ISO week number and day (Mon..Sun). Planned and done distances by sport are miles of the
+                sport itself (e.g. 20 miles of biking); totals are run-equivalent miles. update-week-plan changes a
+                whole week at once. get-progress gives the actual and planned weekly totals around the current week.
             # Only the app's own tools.
             registry: 'App\Mcp\'
 

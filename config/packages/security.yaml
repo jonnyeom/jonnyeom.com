@@ -38,7 +38,7 @@ security:
                 resource_metadata:
                     # Read when the container is built (also the audience): a change needs a new image or cache:clear.
                     resource: '%env(MCP_RESOURCE_URL)%'
-                    scopes_supported: ['plan:read', 'plan:write']
+                    scopes_supported: ['plan:read', 'plan:write', 'stats:read']
                     resource_name: 'jonnyeom.com training plan'
         main:
             lazy: true
@@ -54,7 +54,8 @@ security:
     # Note: Only the *first* matching rule is applied
     access_control:
         # Reading the plan needs the plan:read scope; without it, a 403 insufficient_scope challenge. Updating it
-        # needs plan:write too, checked by the write tools (PlanTools::editWeek()).
+        # needs plan:write too, checked by the write tools (PlanTools::editWeek()), and reading the stats
+        # stats:read (StatTools).
         - { path: ^/mcp, roles: 'OAUTH2_SCOPE(plan:read)' }
         # - { path: ^/admin, roles: ROLE_ADMIN }
         # - { path: ^/profile, roles: ROLE_USER }

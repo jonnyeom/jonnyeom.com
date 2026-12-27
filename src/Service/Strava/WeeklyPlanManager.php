@@ -9,7 +9,6 @@ use App\Entity\StravaWeeklyStat;
 use App\Enum\SportType;
 use App\Exception\Strava\InvalidPlan;
 use App\Model\Strava\IsoWeek;
-use App\Model\Strava\WeeklyStat;
 use App\Repository\StravaWeeklyPlanRepository;
 use App\Repository\StravaWeeklyStatRepository;
 use DateTimeImmutable;
@@ -317,7 +316,7 @@ class WeeklyPlanManager
             'dayNames' => $plan?->getDayNames() ?? [],
             'actual' => $stat === null ? null : [
                 'totalMiles' => $stat->getTotalMiles(),
-                'fiveWeekAverage' => round($stat->getFiveWeekAverage() / WeeklyStat::METERS_PER_MILE, 1),
+                'fiveWeekAverage' => $stat->getFiveWeekAverageMiles(),
             ],
             'plannedAverage' => $plannedAverage,
         ];
