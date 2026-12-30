@@ -4,17 +4,6 @@ services:
     runtime: docker
     dockerfilePath: ./docker/Dockerfile
     port: 10000
-    preDeployCommand: "php bin/console doctrine:migrations:migrate --no-interaction"
     envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: jonnyeom-db
-          property: connectionString
       - key: DEFAULT_URI
         value: https://www.jonnyeom.com
-
-databases:
-  - name: jonnyeom-db
-    plan: free
-    databaseName: jonnyeom
-    user: jonnyeom

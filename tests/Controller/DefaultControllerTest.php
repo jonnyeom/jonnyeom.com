@@ -28,8 +28,21 @@ final class DefaultControllerTest extends WebTestCase
             ['/projects'],
             ['/writing'],
             ['/about'],
-            ['/experiments'],
+            ['/apps'],
             ['/medical'],
         ];
+    }
+
+    public function testAppsPageLinksToYourBuild(): void
+    {
+        $client  = self::createClient();
+        $crawler = $client->request('GET', '/apps');
+
+        $this->assertResponseIsSuccessful();
+        $this->assertSelectorTextContains('nav.menu .tabs li.is-active a', 'Apps');
+
+        $link = $crawler->selectLink('Your Build');
+        $this->assertCount(1, $link);
+        $this->assertSame('https://trainingbuild.app', $link->attr('href'));
     }
 }

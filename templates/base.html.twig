@@ -29,9 +29,7 @@
     {% endblock %}
 
     {% block javascripts %}
-        {{ vite_entry_script_tags('app', {
-            dependency: 'react'
-        }) }}
+        {{ vite_entry_script_tags('app') }}
     {% endblock %}
 </head>
 <body>
@@ -55,8 +53,8 @@
                         <a href="{{ path('app_posts') }}">Writing</a></li>
                     <li{% if app.current_route == 'app_about' %} class="is-active"{% endif %}>
                         <a href="{{ path('app_about') }}">About</a></li>
-                    <li{% if app.current_route == 'app_experiments' or app.current_route starts with 'strava_' %} class="is-active"{% endif %}>
-                        <a href="{{ path('app_experiments') }}">Experiments</a></li>
+                    <li{% if app.current_route == 'app_apps' %} class="is-active"{% endif %}>
+                        <a href="{{ path('app_apps') }}">Apps</a></li>
                 </ul>
             </div>
         </div>

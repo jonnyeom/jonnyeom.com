@@ -11,7 +11,7 @@ final class SeoTagsTest extends WebTestCase
     public function testDefaultDescriptionAppearsWhenNotOverridden(): void
     {
         $client  = self::createClient();
-        $crawler = $client->request('GET', '/experiments');
+        $crawler = $client->request('GET', '/apps');
 
         $description = $crawler->filter('meta[name="description"]')->attr('content');
         $this->assertIsString($description);
@@ -21,7 +21,7 @@ final class SeoTagsTest extends WebTestCase
     public function testDefaultTitleAppearsWhenNotOverridden(): void
     {
         $client  = self::createClient();
-        $crawler = $client->request('GET', '/experiments');
+        $crawler = $client->request('GET', '/apps');
 
         $this->assertSame('jonnyeom | Jonathan Eom', $crawler->filter('title')->text());
     }
