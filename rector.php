@@ -17,9 +17,8 @@ return RectorConfig::configure()
         codeQuality: true,
         typeDeclarations: true,
     )
-    ->withAttributesSets(symfony: true, doctrine: true, phpunit: true)
+    ->withAttributesSets(symfony: true, phpunit: true)
     ->withComposerBased(
-        doctrine: true,
         phpunit: true,
         symfony: true,
         twig: true,

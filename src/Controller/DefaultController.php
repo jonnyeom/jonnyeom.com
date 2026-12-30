@@ -90,10 +90,10 @@ class DefaultController extends BaseController
         return $this->render('page/about.html.twig', ['content' => $content]);
     }
 
-    #[Route(path: '/experiments', name: 'app_experiments')]
-    public function experiments(): Response
+    #[Route(path: '/apps', name: 'app_apps')]
+    public function apps(): Response
     {
-        return $this->render('page/experiments.html.twig');
+        return $this->render('page/apps.html.twig');
     }
 
     #[Route(path: '/medical', name: 'app_medical')]

@@ -16,12 +16,8 @@ RUN pnpm build
 FROM php:8.5-fpm-alpine
 
 # System deps + PHP extensions
-# postgresql-dev is only needed to compile pdo_pgsql; remove it after, keep runtime libpq
 RUN apk add --no-cache nginx icu-dev curl \
-    && apk add --no-cache --virtual .build-deps postgresql-dev \
-    && docker-php-ext-install pdo pdo_pgsql intl \
-    && apk del .build-deps \
-    && apk add --no-cache libpq
+    && docker-php-ext-install intl
 
 # Composer
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer

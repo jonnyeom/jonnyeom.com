@@ -20,22 +20,3 @@ services:
     # this creates a service per class whose id is the fully-qualified class name
     App\:
         resource: '../src/'
-
-    Symfony\Component\HttpFoundation\Session\Storage\Handler\PdoSessionHandler:
-        arguments:
-            - '%env(DATABASE_URL)%'
-            - { 'ttl': 604800 }
-
-    App\Service\Strava\ClientProvider:
-        arguments:
-            $clientId: '%env(OAUTH_STRAVA_CLIENT_ID)%'
-            $clientSecret: '%env(OAUTH_STRAVA_CLIENT_SECRET)%'
-
-    App\Service\Strava\AthleteGuard:
-        arguments:
-            # The Strava athletes allowed to connect, comma separated. Empty = nobody can connect.
-            $allowedAthleteIds: '%env(STRAVA_ATHLETE_IDS)%'
-
-when@test:
-    services:
-        App\Tests\Mcp\FakeAuthorizationServer: ~
